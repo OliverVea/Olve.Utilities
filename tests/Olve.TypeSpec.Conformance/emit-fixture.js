@@ -1,6 +1,6 @@
 // Compiles the widgets fixture (src/typespec-csharp/test/fixtures/widgets.tsp) the way a service
 // compiles its own spec: OpenAPI 3.2 JSON via @typespec/openapi3, and the C# surface via the
-// emitter. Output goes to <repo>/artifacts/conformance/{spec,generated} (or the folder given as the
+// emitter. Then the messages fixture (types only, @emitTypes), C# alone. Output goes to <repo>/artifacts/conformance/{spec,generated} (or the folder given as the
 // first argument), never into src/. Invoked by the csproj before it builds; fails on any error diagnostic.
 
 import { dirname, join, resolve } from "node:path";
@@ -34,6 +34,18 @@ const program = await compile(NodeHost, join(emitterDir, "test", "fixtures", "wi
   },
 });
 
-for (const d of program.diagnostics) console.error(`${d.severity} ${d.code}: ${d.message}`);
-if (program.diagnostics.some((d) => d.severity === "error")) process.exit(1);
-console.log(`widgets fixture emitted to ${outDir}`);
+// The messages fixture: a contract of types only (@emitTypes, no operations), so C# alone, in the same folder.
+const messages = await compile(NodeHost, join(emitterDir, "test", "fixtures", "messages.tsp"), {
+  emit: [emitterDir],
+  options: {
+    "@olivervea/typespec-csharp": {
+      "emitter-output-dir": join(outDir, "generated"),
+      namespace: "Fixture.Messages",
+    },
+  },
+});
+
+const diagnostics = [...program.diagnostics, ...messages.diagnostics];
+for (const d of diagnostics) console.error(`${d.severity} ${d.code}: ${d.message}`);
+if (diagnostics.some((d) => d.severity === "error")) process.exit(1);
+console.log(`widgets and messages fixtures emitted to ${outDir}`);

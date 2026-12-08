@@ -8,7 +8,17 @@ function $id(context, target, of, csharp) {
   context.program.stateMap($lib.stateKeys.id).set(target, { of, csharp });
 }
 
-export const $decorators = { "Olve.CSharp": { id: $id } };
+/** `@emitTypes`: marks a namespace, model, union or enum for emission whether or not an operation reaches it. */
+function $emitTypes(context, target) {
+  context.program.stateSet($lib.stateKeys.emitTypes).add(target);
+}
+
+export const $decorators = { "Olve.CSharp": { id: $id, emitTypes: $emitTypes } };
+
+/** The `@emitTypes` targets, in declaration order. */
+export function getEmitTypeRoots(program) {
+  return [...program.stateSet($lib.stateKeys.emitTypes)];
+}
 
 /**
  * The `@id` tag that applies to a property or parameter typed `type`: the property's own first,

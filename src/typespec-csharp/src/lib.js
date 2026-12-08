@@ -33,6 +33,7 @@ export const $lib = createTypeSpecLibrary({
   },
   state: {
     id: { description: "@id tags: scalar or property → { of: Model, csharp?: string }" },
+    emitTypes: { description: "@emitTypes targets: namespaces, models, unions and enums emitted without an operation" },
   },
   emitter: {
     options: {

@@ -24,6 +24,14 @@ The package's MSBuild targets compile the contract before the build and compile 
 
 The compile runs `tsp compile` in the contract's folder when a `.tsp`, `tspconfig.yaml`, `package.json` or lockfile changed, and installs its packages first when `node_modules` is missing: with bun when the folder has a `bun.lock`, otherwise npm. `TypeSpecInstallCommand` and `TypeSpecCompileCommand` override the commands. `-p:SkipSpecGen=true` compiles already-emitted files without node, for a Docker stage or a CI step that compiled the contract earlier.
 
+A contract in a subfolder of the one that holds the packages (a second contract next to the service's, in its own project) names that folder as `Root`:
+
+```xml
+<TypeSpecContract Include="../spec/device/main.tsp" Root="../spec/" GeneratedDir="../../artifacts/device/" />
+```
+
+The install and the compile then run in `Root`, and every `.tsp` under it is an input, so a change to a shared file the contract imports rebuilds it. `tsp` still uses the `tspconfig.yaml` next to the contract. One `TypeSpecContract` per project.
+
 ---
 
 ## Overview

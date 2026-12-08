@@ -52,6 +52,7 @@ Generated files belong in a gitignored folder the service's project compiles; `O
 - **Raw request bodies.** A `bytes` body with a non-JSON content type (`@header contentType: "*/*"` for any) is the request stream, unread, so a webhook signature over the exact bytes verifies. The handler reads it with its own size limit.
 - **Typed ids (opt-in).** A uuid is `Guid` unless tagged. `@id(Model)` on a uuid-format string scalar makes every property and path/query parameter of that scalar Olve.Utilities' `Id<T>` (nullable and arrays included); `T` is the model's generated record, or the C# type given as the second argument. See [Typed ids](#typed-ids).
 - **Validation.** Constraints on a request body become a validator that runs before the handler; failures and binding failures are answered by the app's `IApiErrorWriter`, in the contract's terms (the matched operation's declared statuses are at hand).
+- **Types no operation reaches (opt-in).** `@emitTypes` on a namespace emits every model, enum and named union declared in it, on a model, union or enum just that one: the messages of a WebSocket or a queue, a file format. A contract of types alone gets no `…Api.g.cs`. See [Types without an operation](#types-without-an-operation).
 
 Unsupported shapes are reported as `@olivervea/typespec-csharp/unsupported-type` or `unsupported-operation` warnings and emitted as `JsonElement` or skipped, never silently mistyped: untagged unions, enveloped discriminated unions, cookie parameters, multipart bodies, status code ranges, array parameters other than `explode: false` string lists in the query, non-JSON request bodies other than `bytes`, non-JSON responses other than `bytes` and `text/*` `string`, response headers other than strings, integers and string literals. `test/fixtures/unsupported.tsp` holds one operation per shape and the snapshot test asserts each diagnostic; none of them is blocked by the design, they are simply not needed yet. Validation covers the top-level request body only.
 
@@ -76,9 +77,42 @@ scalar Uuid extends string;
 - The wire is unchanged: a uuid string. `@id` doesn't imply the format, so keep `@format("uuid")` (on a base scalar, as above) for OpenAPI and other clients. A value that isn't a uuid is a binding failure.
 - `@id` on anything but a uuid-format string is an error (`id-not-uuid`): `Id<T>` is backed by a `Guid`. `explode: false` query lists of ids are reported as unsupported.
 
+## Types without an operation
+
+The emitter otherwise generates what an HTTP operation reaches. A contract whose messages travel some other way (a WebSocket, a queue, a file) marks them with `@emitTypes`:
+
+```tsp
+import "@olivervea/typespec-csharp";
+
+@Olve.CSharp.emitTypes
+namespace DeviceLink;
+
+model Hello {
+  type: "hello";
+  id: uint32;
+  firmware: string;
+}
+model Press {
+  type: "press";
+  id: uint32;
+  input: int32;
+}
+
+@discriminated(#{ envelope: "none", discriminatorPropertyName: "type" })
+union Message {
+  hello: Hello,
+  press: Press,
+}
+```
+
+- On a namespace: every model, enum and named union declared in it and in its sub-namespaces, plus whatever they reference (a model from a shared namespace, say). On a model, union or enum: that one type. Templates and their instances, arrays and records aren't emitted on their own.
+- Types are emitted in their read shape (no `@visibility` request split). A union is a `@discriminated(#{ envelope: "none" })` one: `Message` becomes an abstract record with `[JsonPolymorphic]`, `Hello` and `Press` its variants, and the JSON context gets `Message` (the variants serialize through it: `JsonSerializer.Serialize<Message>(hello, context.Message)`). Any other union is reported as unsupported, as in an operation.
+- A contract with no operations gets `<prefix>Models.g.cs` and `<prefix>JsonContext.g.cs` only, and its prefix defaults to the first marked namespace's name (`DeviceLink` above). With operations as well, the marked types join the service's files.
+- The decorator is the emitter's own; other emitters (JSON Schema, OpenAPI) ignore it.
+
 ## Conformance
 
-The emitter is proven once, in this repository: `test/emitter.test.js` snapshots the output of `test/fixtures/widgets.tsp`, and `tests/Olve.TypeSpec.Conformance` (.NET) compiles that output with the runtime, hosts it with trivial handlers and checks every operation and response over HTTP against the fixture's OpenAPI document; `tests/Olve.TypeSpec.AotSmoke` publishes the same app with Native AOT and checks a few requests against the binary. Services built on it test only their own behaviour.
+The emitter is proven once, in this repository: `test/emitter.test.js` snapshots the output of `test/fixtures/widgets.tsp` and `test/fixtures/messages.tsp` (types only, `@emitTypes`), and `tests/Olve.TypeSpec.Conformance` (.NET) compiles that output with the runtime, hosts it with trivial handlers and checks every operation and response over HTTP against the fixture's OpenAPI document; `tests/Olve.TypeSpec.AotSmoke` publishes the same app with Native AOT and checks a few requests and the messages' round trips against the binary. Services built on it test only their own behaviour.
 
 ```bash
 npm test                                   # snapshots; UPDATE_SNAPSHOTS=1 npm test to accept new output

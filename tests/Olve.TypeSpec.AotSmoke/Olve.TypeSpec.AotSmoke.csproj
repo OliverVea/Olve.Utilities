@@ -29,8 +29,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <FixtureInput Include="$(EmitterDir)src/**/*.js;$(EmitterDir)lib/**/*.tsp;$(EmitterDir)package.json;$(EmitterDir)test/fixtures/widgets.tsp;$(ConformanceDir)emit-fixture.js" />
-    <FixtureOutput Include="$(FixtureGeneratedDir)FixtureApi.g.cs;$(FixtureGeneratedDir)FixtureModels.g.cs;$(FixtureGeneratedDir)FixtureJsonContext.g.cs" />
+    <FixtureInput Include="$(EmitterDir)src/**/*.js;$(EmitterDir)lib/**/*.tsp;$(EmitterDir)package.json;$(EmitterDir)test/fixtures/widgets.tsp;$(EmitterDir)test/fixtures/messages.tsp;$(ConformanceDir)emit-fixture.js" />
+    <FixtureOutput Include="$(FixtureGeneratedDir)FixtureApi.g.cs;$(FixtureGeneratedDir)FixtureModels.g.cs;$(FixtureGeneratedDir)FixtureJsonContext.g.cs;$(FixtureGeneratedDir)MessagesModels.g.cs;$(FixtureGeneratedDir)MessagesJsonContext.g.cs" />
   </ItemGroup>
 
   <Target Name="InstallEmitter" BeforeTargets="EmitFixture" Condition="!Exists('$(EmitterDir)node_modules')">

@@ -63,6 +63,39 @@ test("widgets fixture matches its snapshots", async () => {
   await matchDirectory(join(here, "snapshots", "widgets"), files, "test/snapshots/widgets");
 });
 
+test("messages fixture (@emitTypes, no operations) matches its snapshots", async () => {
+  const { diagnostics, files } = await emit("messages", { namespace: "Fixture.Messages" });
+  assert.deepEqual(diagnosticCodes(diagnostics), []);
+  await matchDirectory(join(here, "snapshots", "messages"), files, "test/snapshots/messages");
+});
+
+test("@emitTypes emits a namespace's types and marked types without an operation", async () => {
+  const { files } = await emit("messages");
+  // No operations, no API surface; the prefix is the marked namespace's name.
+  assert.deepEqual(Object.keys(files).sort(), ["MessagesJsonContext.g.cs", "MessagesModels.g.cs"]);
+  const models = files["MessagesModels.g.cs"];
+  const context = files["MessagesJsonContext.g.cs"];
+  // Discriminated unions: polymorphic records whose variants lose the discriminator to the polymorphism.
+  assert.match(
+    models,
+    /\[JsonPolymorphic\(TypeDiscriminatorPropertyName = "type"\)\]\n\[JsonDerivedType\(typeof\(Hello\), "hello"\)\]/,
+  );
+  assert.match(models, /public abstract record ClientMessage;/);
+  assert.match(models, /public abstract record ServerMessage;/);
+  assert.doesNotMatch(record(models, "Hello : ClientMessage"), /"type"/);
+  assert.match(record(models, "State : ClientMessage"), /required Power Power /);
+  assert.match(record(models, "State : ClientMessage"), /required int\? Input /);
+  // Declared in the namespace (a sub-namespace too) or marked on its own: emitted, unions or not.
+  for (const name of ["Health", "Note", "Marked", "Line"]) assert.match(models, new RegExp(`record ${name}\\n`));
+  assert.match(models, /public enum CloseCode\n\{[\s\S]*?Refused = 4001,/);
+  // Used by nothing and unmarked, or a template declaration: not emitted.
+  assert.doesNotMatch(models, /Unused|Envelope/);
+  // Every root is in the source-generation context, the variants through their union.
+  for (const name of ["ClientMessage", "ServerMessage", "Health", "Note", "Marked", "Power", "CloseCode"])
+    assert.match(context, new RegExp(`\\[JsonSerializable\\(typeof\\(${name}\\)\\)\\]`));
+  assert.doesNotMatch(context, /typeof\(Hello\)/);
+});
+
 test("the skill's examples are built from the widgets fixture and its output", async () => {
   const { files } = await emit("widgets", { namespace: "Fixture.Api", ...ERROR_ENVELOPE });
   const fixture = await readFile(join(here, "fixtures", "widgets.tsp"), "utf8");
@@ -134,6 +167,7 @@ test("unsupported shapes are reported, not silently mistyped", async () => {
     "warning @olivervea/typespec-csharp/unsupported-operation: Operation 'upload': multipart bodies are not supported.",
     "warning @olivervea/typespec-csharp/unsupported-operation: Operation 'xml': a application/xml response must be JSON, text/* string or bytes.",
     "warning @olivervea/typespec-csharp/unsupported-type: Unsupported type shape (discriminated union with an envelope); emitted as System.Text.Json.JsonElement.",
+    "warning @olivervea/typespec-csharp/unsupported-type: Unsupported type shape (union without a discriminator); emitted as System.Text.Json.JsonElement.",
     "warning @olivervea/typespec-csharp/unsupported-type: Unsupported type shape (union without a discriminator); emitted as System.Text.Json.JsonElement.",
   ]);
   // The mistyped shapes land as JsonElement, so a reader can't mistake them for a typed model.

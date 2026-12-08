@@ -32,7 +32,8 @@ export async function $onEmit(context) {
 
   const files = {
     [`${prefix}Models.g.cs`]: renderModels(ir, namespace, prefix),
-    [`${prefix}Api.g.cs`]: renderApi(ir, namespace, prefix),
+    // A contract of types only (@emitTypes, no operations) has no API surface to map.
+    ...(ir.operations.length ? { [`${prefix}Api.g.cs`]: renderApi(ir, namespace, prefix) } : {}),
     [`${prefix}JsonContext.g.cs`]: renderJsonContext(ir, namespace, prefix),
   };
   for (const [name, content] of Object.entries(files)) {

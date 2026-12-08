@@ -14,6 +14,7 @@ import {
   isNullType,
   isRecordModelType,
   isTemplateInstance,
+  navigateTypesInNamespace,
 } from "@typespec/compiler";
 import {
   getAllHttpServices,
@@ -25,7 +26,7 @@ import {
 } from "@typespec/http";
 import { getContentType, isEvents } from "@typespec/events";
 import { getStreamOf } from "@typespec/streams";
-import { getIdTag, isUuid } from "./decorators.js";
+import { getEmitTypeRoots, getIdTag, isUuid } from "./decorators.js";
 import { reportDiagnostic } from "./lib.js";
 import { camel, ordinal, pascal } from "./names.js";
 
@@ -397,8 +398,11 @@ export function collect(program, options = {}) {
   // ---- operations --------------------------------------------------------------------------
 
   const [services] = getAllHttpServices(program);
-  // The default prefix of the generated names: the (first) service namespace's name.
-  const serviceName = services[0]?.namespace?.name ? pascal(services[0].namespace.name) : undefined;
+  const roots = getEmitTypeRoots(program);
+  // The default prefix of the generated names: the (first) service namespace's name, else the first namespace
+  // marked @emitTypes.
+  const prefixSource = services[0]?.namespace?.name || roots.find((t) => t.kind === "Namespace")?.name;
+  const serviceName = prefixSource ? pascal(prefixSource) : undefined;
   const operations = [];
   for (const http of services.flatMap((s) => s.operations)) {
     const op = http.operation;
@@ -492,6 +496,33 @@ export function collect(program, options = {}) {
     });
   }
   operations.sort((a, b) => ordinal(a.name, b.name));
+
+  // ---- types no operation reaches (@emitTypes) ---------------------------------------------
+  // Each marked type, and each model, enum and named union declared in a marked namespace, goes through the
+  // same csType as an operation's types (read shape), so it is registered, rendered and added to the JSON
+  // context the same way. Types those reference come along as they do for operations.
+
+  const declaredIn = (type, namespace) => {
+    for (let ns = type.namespace; ns; ns = ns.namespace) if (ns === namespace) return true;
+    return false;
+  };
+  const emitRoot = (type) => {
+    if (!type.name || (type.kind === "Model" && (isArrayModelType(type) || isRecordModelType(type)))) return;
+    if (isTemplateInstance(type)) return;
+    csType(type, READ, undefined, type.name);
+  };
+  for (const target of roots) {
+    if (target.kind !== "Namespace") {
+      emitRoot(target);
+      continue;
+    }
+    // The walker also visits types these reference; only the namespace's own are roots. (A listener's return
+    // value steers the walk, so this one returns nothing.)
+    const declared = (type) => {
+      if (declaredIn(type, target)) emitRoot(type);
+    };
+    navigateTypesInNamespace(target, { model: declared, enum: declared, union: declared });
+  }
 
   // ---- validators (request bodies with constraints) ----------------------------------------
 

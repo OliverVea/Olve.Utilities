@@ -35,8 +35,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <FixtureInput Include="$(EmitterDir)src/**/*.js;$(EmitterDir)lib/**/*.tsp;$(EmitterDir)package.json;$(EmitterDir)test/fixtures/widgets.tsp;$(MSBuildThisFileDirectory)emit-fixture.js" />
-    <FixtureOutput Include="$(FixtureGeneratedDir)FixtureApi.g.cs;$(FixtureGeneratedDir)FixtureModels.g.cs;$(FixtureGeneratedDir)FixtureJsonContext.g.cs;$(FixtureOpenApi)" />
+    <FixtureInput Include="$(EmitterDir)src/**/*.js;$(EmitterDir)lib/**/*.tsp;$(EmitterDir)package.json;$(EmitterDir)test/fixtures/widgets.tsp;$(EmitterDir)test/fixtures/messages.tsp;$(MSBuildThisFileDirectory)emit-fixture.js" />
+    <FixtureOutput Include="$(FixtureGeneratedDir)FixtureApi.g.cs;$(FixtureGeneratedDir)FixtureModels.g.cs;$(FixtureGeneratedDir)FixtureJsonContext.g.cs;$(FixtureGeneratedDir)MessagesModels.g.cs;$(FixtureGeneratedDir)MessagesJsonContext.g.cs;$(FixtureOpenApi)" />
     <!-- Static include for IDEs; re-added after generation below for a clean checkout. -->
     <Compile Include="$(FixtureGeneratedDir)*.g.cs" Link="Generated/%(Filename)%(Extension)" />
   </ItemGroup>
