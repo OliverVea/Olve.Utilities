@@ -1,3 +1,9 @@
+## v0.64.0 (2026-12-08)
+
+### Feat
+
+- **typespec-csharp**: @emitTypes for types no operation reaches; TypeSpecContract Root
+
 ## v0.63.2 (2026-11-13)
 
 ### Fix
