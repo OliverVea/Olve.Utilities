@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Olve.TypeSpec;
 using Olve.TypeSpec.Conformance;
 
@@ -39,6 +40,25 @@ foreach (var (name, send, status, contains) in checks)
     var body = await response.Content.ReadAsStringAsync();
     var ok = (int)response.StatusCode == status && body.Contains(contains, StringComparison.Ordinal);
     Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {name}: {(int)response.StatusCode} {body}");
+    failures += ok ? 0 : 1;
+}
+
+// The messages fixture (@emitTypes, no operations): both unions round-trip through the generated context, and
+// the discriminator is found when it isn't the first member.
+var messages = Fixture.Messages.MessagesJsonContext.Default;
+var hello = JsonSerializer.Serialize<Fixture.Messages.ClientMessage>(
+    new Fixture.Messages.Hello { Id = 1, Firmware = "0.1.0" }, messages.ClientMessage);
+var press = JsonSerializer.Deserialize("""{"id":7,"input":3,"type":"press"}""", messages.ServerMessage);
+var state = JsonSerializer.Deserialize("""{"type":"state","id":2,"power":"off","input":null}""", messages.ClientMessage);
+var messageChecks = new (string Name, bool Ok, string Detail)[]
+{
+    ("write a client message", hello == """{"type":"hello","id":1,"firmware":"0.1.0"}""", hello),
+    ("read a server message, type last", press is Fixture.Messages.Press { Id: 7, Input: 3 }, $"{press}"),
+    ("read a client message", state is Fixture.Messages.State { Power: Fixture.Messages.Power.Off, Input: null }, $"{state}"),
+};
+foreach (var (name, ok, detail) in messageChecks)
+{
+    Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {name}: {detail}");
     failures += ok ? 0 : 1;
 }
 

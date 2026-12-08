@@ -102,3 +102,20 @@ model ClientError {
 // A {+…} path parameter before another segment (ASP.NET has catch-alls only at the end).
 #suppress "@typespec/openapi3/path-reserved-expansion" "Fixture"
 @route("/docs/{+path}/meta") @get op meta(@path path: string): A;
+
+// @emitTypes: a union without a discriminator, in a marked namespace that no operation reaches.
+@Olve.CSharp.emitTypes
+namespace Loose {
+  model Left {
+    left: string;
+  }
+
+  model Right {
+    right: string;
+  }
+
+  union Either {
+    left: Left,
+    right: Right,
+  }
+}

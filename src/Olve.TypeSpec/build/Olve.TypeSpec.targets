@@ -10,6 +10,14 @@
     lockfile changed, installing its packages first if node_modules is missing: with bun when the folder
     has a bun.lock, otherwise npm. Override with TypeSpecInstallCommand / TypeSpecCompileCommand.
     -p:SkipSpecGen=true compiles already-emitted files without node (a Docker stage, a split CI step).
+
+    Root (optional) is the folder that holds the packages (package.json, the lockfile, node_modules) when the
+    contract sits in a subfolder of it, e.g. a second contract next to the main one:
+
+      <TypeSpecContract Include="../spec/device/main.tsp" Root="../spec/" GeneratedDir="../artifacts/device/" />
+
+    The install and the compile then run in Root, and every .tsp under Root is an input (a contract that
+    imports ../shared/ rebuilds when that changes). tsp still finds the tspconfig.yaml next to the contract.
   -->
 
   <Target Name="_TypeSpecResolve" Condition="'@(TypeSpecContract)' != ''">
@@ -18,16 +26,20 @@
     <PropertyGroup>
       <_TypeSpecContractFile>@(TypeSpecContract->'%(FullPath)')</_TypeSpecContractFile>
       <_TypeSpecContractDir>@(TypeSpecContract->'%(RootDir)%(Directory)')</_TypeSpecContractDir>
+      <!-- Where the packages live, the install and compile run, and the inputs are: Root, else the contract's folder. -->
+      <_TypeSpecRootDir>$(_TypeSpecContractDir)</_TypeSpecRootDir>
+      <_TypeSpecRootDir Condition="'%(TypeSpecContract.Root)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '%(TypeSpecContract.Root)'))</_TypeSpecRootDir>
       <_TypeSpecGeneratedDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '%(TypeSpecContract.GeneratedDir)'))</_TypeSpecGeneratedDir>
       <_TypeSpecStamp>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'typespec.stamp'))</_TypeSpecStamp>
-      <_TypeSpecUsesBun Condition="Exists('$(_TypeSpecContractDir)bun.lock')">true</_TypeSpecUsesBun>
+      <_TypeSpecUsesBun Condition="Exists('$(_TypeSpecRootDir)bun.lock')">true</_TypeSpecUsesBun>
       <TypeSpecInstallCommand Condition="'$(TypeSpecInstallCommand)' == '' And '$(_TypeSpecUsesBun)' == 'true'">bun install --frozen-lockfile</TypeSpecInstallCommand>
       <TypeSpecInstallCommand Condition="'$(TypeSpecInstallCommand)' == ''">npm ci --no-audit --no-fund</TypeSpecInstallCommand>
       <TypeSpecCompileCommand Condition="'$(TypeSpecCompileCommand)' == '' And '$(_TypeSpecUsesBun)' == 'true'">bunx tsp compile "$(_TypeSpecContractFile)"</TypeSpecCompileCommand>
-      <TypeSpecCompileCommand Condition="'$(TypeSpecCompileCommand)' == ''">npx --no-install tsp compile "$(_TypeSpecContractFile)"</TypeSpecCompileCommand>    </PropertyGroup>
+      <TypeSpecCompileCommand Condition="'$(TypeSpecCompileCommand)' == ''">npx --no-install tsp compile "$(_TypeSpecContractFile)"</TypeSpecCompileCommand>
+    </PropertyGroup>
     <ItemGroup>
-      <_TypeSpecInput Include="$(_TypeSpecContractDir)**/*.tsp;$(_TypeSpecContractDir)tspconfig.yaml;$(_TypeSpecContractDir)package.json;$(_TypeSpecContractDir)bun.lock;$(_TypeSpecContractDir)package-lock.json"
-                      Exclude="$(_TypeSpecContractDir)node_modules/**" />
+      <_TypeSpecInput Include="$(_TypeSpecRootDir)**/*.tsp;$(_TypeSpecContractDir)tspconfig.yaml;$(_TypeSpecRootDir)package.json;$(_TypeSpecRootDir)bun.lock;$(_TypeSpecRootDir)package-lock.json"
+                      Exclude="$(_TypeSpecRootDir)node_modules/**" />
       <!-- A missing input would make the compile run on every build. -->
       <_TypeSpecInput Remove="@(_TypeSpecInput)" Condition="!Exists('%(FullPath)')" />
       <_TypeSpecExisting Include="$(_TypeSpecGeneratedDir)*.g.cs" />
@@ -38,13 +50,13 @@
 
   <Target Name="TypeSpecInstall" DependsOnTargets="_TypeSpecResolve"
           Condition="'@(TypeSpecContract)' != '' And '$(SkipSpecGen)' != 'true' And '$(DesignTimeBuild)' != 'true'">
-    <Exec Condition="!Exists('$(_TypeSpecContractDir)node_modules')" Command="$(TypeSpecInstallCommand)" WorkingDirectory="$(_TypeSpecContractDir)" />
+    <Exec Condition="!Exists('$(_TypeSpecRootDir)node_modules')" Command="$(TypeSpecInstallCommand)" WorkingDirectory="$(_TypeSpecRootDir)" />
   </Target>
 
   <Target Name="TypeSpecCompile" BeforeTargets="CoreCompile" DependsOnTargets="TypeSpecInstall"
           Condition="'@(TypeSpecContract)' != '' And '$(SkipSpecGen)' != 'true' And '$(DesignTimeBuild)' != 'true'"
           Inputs="@(_TypeSpecInput)" Outputs="$(_TypeSpecStamp)">
-    <Exec Command="$(TypeSpecCompileCommand)" WorkingDirectory="$(_TypeSpecContractDir)" />
+    <Exec Command="$(TypeSpecCompileCommand)" WorkingDirectory="$(_TypeSpecRootDir)" />
     <Touch Files="$(_TypeSpecStamp)" AlwaysCreate="true" />
   </Target>
 

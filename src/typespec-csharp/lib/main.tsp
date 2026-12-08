@@ -24,3 +24,24 @@ namespace Olve.CSharp;
  * ```
  */
 extern dec id(target: Scalar | ModelProperty, of: Model, csharp?: valueof string);
+
+/**
+ * Emits types whether or not an operation reaches them: on a namespace, every model, enum and named union
+ * declared in it (and in its sub-namespaces); on a model, union or enum, that one type. For contracts whose types
+ * travel outside HTTP operations, such as the messages of a WebSocket: they get records, enums, polymorphic
+ * unions and entries in the JSON source-generation context, like any operation's types.
+ *
+ * Types are emitted in their read shape. A union must be `@discriminated(#{ envelope: "none" })` to be typed;
+ * otherwise it is reported as `unsupported-type` and emitted as `JsonElement`, as anywhere else. A contract with
+ * no operations gets no `<prefix>Api.g.cs`, and its prefix defaults to the first marked namespace's name.
+ *
+ * @example
+ * ```typespec
+ * @Olve.CSharp.emitTypes
+ * namespace DeviceLink;
+ *
+ * @discriminated(#{ envelope: "none", discriminatorPropertyName: "type" })
+ * union DeviceMessage { hello: Hello, state: StateReport }
+ * ```
+ */
+extern dec emitTypes(target: Namespace | Model | Union | Enum);
