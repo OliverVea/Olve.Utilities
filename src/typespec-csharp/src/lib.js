@@ -24,6 +24,30 @@ export const $lib = createTypeSpecLibrary({
           '@id needs a uuid-format string (`@format("uuid") scalar … extends string`): Id<T> is backed by a Guid.',
       },
     },
+    "paged-return-type": {
+      severity: "error",
+      messages: {
+        default: "A @paged operation returns Slice<T>, or a union holding it.",
+      },
+    },
+    "paged-no-id": {
+      severity: "error",
+      messages: {
+        default: paramMessage`The items of a @paged operation have an \`id\` (clients drop items they have already seen by it); '${"type"}' has none. Add one, or set \`noId: true\`.`,
+      },
+    },
+    "paged-limits": {
+      severity: "error",
+      messages: {
+        default: paramMessage`@paged needs 1 <= defaultLimit <= maxLimit; got defaultLimit ${"defaultLimit"}, maxLimit ${"maxLimit"}.`,
+      },
+    },
+    "paged-parameter": {
+      severity: "error",
+      messages: {
+        default: paramMessage`A @paged operation gets its '${"name"}' parameter from @paged; remove its own.`,
+      },
+    },
     "unsupported-operation": {
       severity: "warning",
       messages: {
@@ -33,6 +57,9 @@ export const $lib = createTypeSpecLibrary({
   },
   state: {
     id: { description: "@id tags: scalar or property → { of: Model, csharp?: string }" },
+    paged: {
+      description: "@paged operations → { defaultLimit, maxLimit, noId, offset, limit } (the added parameters)",
+    },
     emitTypes: { description: "@emitTypes targets: namespaces, models, unions and enums emitted without an operation" },
   },
   emitter: {

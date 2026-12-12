@@ -187,6 +187,16 @@ interface WidgetLinks {
 }
 // #endregion
 
+// #region paging
+@route("/widget-pages")
+interface WidgetPages {
+  /** Pages through the widgets, oldest first; `color` filters them. */
+  @paged(#{ defaultLimit: 2, maxLimit: 5 })
+  @get
+  list(@query color?: Color): Slice<Widget> | BadRequest;
+}
+// #endregion
+
 // --- server-sent events ----------------------------------------------------------------------
 
 // #region sse

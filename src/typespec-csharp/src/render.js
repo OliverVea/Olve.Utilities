@@ -17,6 +17,8 @@ const HEADER = (namespace, usings) =>
 
 const summary = (doc, indent = "") => (doc ? `${indent}/// <summary>${xmlText(doc)}</summary>\n` : "");
 
+const PAGINATION = "Olve.Utilities.Paginations.OffsetPagination";
+
 const MAP_METHODS = { get: "MapGet", post: "MapPost", put: "MapPut", delete: "MapDelete", patch: "MapPatch" };
 const FROM = { path: "FromRoute", query: "FromQuery", header: "FromHeader" };
 
@@ -116,7 +118,11 @@ export function renderApi(ir, namespace, prefix) {
   ];
 
   for (const o of ir.operations) {
-    const fields = [...o.params.map((p) => `${p.type} ${p.name}`), ...(o.body ? [`${o.body.type} Body`] : [])];
+    const fields = [
+      ...o.params.map((p) => `${p.type} ${p.name}`),
+      ...(o.paging ? [`${PAGINATION} Pagination`] : []),
+      ...(o.body ? [`${o.body.type} Body`] : []),
+    ];
     let s = `/// <summary>Input of <c>${o.operationId}</c> (${o.verb.toUpperCase()} ${o.path}).</summary>\n`;
     s += `public sealed record ${o.name}Request${fields.length ? `(${fields.join(", ")})` : ""};\n\n`;
     s += renderResponseUnion(o);
@@ -195,12 +201,14 @@ function renderEndpoint(o, ir, prefix) {
     : `app.MapMethods(${str(o.route)}, [${str(o.verb.toUpperCase())}], `;
   const lambdaParams = [
     `[FromServices] I${o.name}Handler handler`,
+    ...(o.paging ? ["[FromServices] IApiErrorWriter errors"] : []),
     ...o.params.map((p) => {
       // String enums bind as strings and are parsed by wire value (see renderEnumParsers);
       // explode:false lists bind as one string and are split (QueryParameters.List).
       const type = stringEnumOf(p, ir) || p.list ? (p.type.endsWith("?") ? "string?" : "string") : p.type;
       return `[${FROM[p.kind]}(Name = ${str(p.wire)})] ${type} ${p.local}`;
     }),
+    ...(o.paging ? ['[FromQuery(Name = "offset")] int? offset', '[FromQuery(Name = "limit")] int? limit'] : []),
     // A Stream parameter binds the raw request body, whatever its content type.
     ...(o.body ? [o.body.raw ? `${o.body.type} body` : `[FromBody] ${o.body.type} body`] : []),
     "CancellationToken ct",
@@ -213,12 +221,24 @@ function renderEndpoint(o, ir, prefix) {
     const parse = `${prefix}Parameters.Parse${e}(${p.local}, ${str(p.wire)})`;
     return p.type.endsWith("?") ? `${p.local} is null ? null : ${parse}` : parse;
   };
-  const args = [...o.params.map(arg), ...(o.body ? ["body"] : [])].join(", ");
+  const args = [...o.params.map(arg), ...(o.paging ? ["pagination"] : []), ...(o.body ? ["body"] : [])].join(", ");
   const i = "        ";
+  const handle = `(await handler.HandleAsync(new ${o.name}Request(${args}), ct)).ToHttpResult()`;
   let s = `${i}${o.name} = ${route}async (\n`;
   s += lambdaParams.map((p) => `${i}        ${p}`).join(",\n");
   s += ") =>\n";
-  s += `${i}        (await handler.HandleAsync(new ${o.name}Request(${args}), ct)).ToHttpResult())\n`;
+  if (!o.paging) s += `${i}        ${handle})\n`;
+  else {
+    // A missing limit is the default; a bad offset or limit is the IApiErrorWriter's 400, before the handler runs.
+    const { defaultLimit, maxLimit } = o.paging;
+    const b = `${i}        `;
+    s += `${i}    {\n`;
+    s += `${b}var pagination = new ${PAGINATION}(offset ?? 0, limit ?? ${defaultLimit});\n`;
+    s += `${b}if (OffsetPaging.Invalid(pagination.Offset, pagination.Limit, ${maxLimit}, errors, ${prefix}Operations.${o.name}) is { } invalid)\n`;
+    s += `${b}{\n${b}    return invalid;\n${b}}\n\n`;
+    s += `${b}return ${handle};\n`;
+    s += `${i}    })\n`;
+  }
   s += `${i}    .WithName(${str(o.operationId)})\n`;
   s += `${i}    .WithMetadata(${prefix}Operations.${o.name})`;
   if (o.body?.validator)

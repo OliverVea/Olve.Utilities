@@ -44,6 +44,7 @@ The install and the compile then run in `Root`, and every `.tsp` under it is an 
 | `ApiOperation` | An operation's id and declared statuses; attached to each generated endpoint as metadata. |
 | `IApiErrorWriter` | The app's answer to binding and validation failures, in its own error body. One registration per app. |
 | `RequestValidation` | Runs the generated request-body validator before the handler. |
+| `OffsetPaging` | Checks a `@paged` operation's `offset` and `limit` before the handler; a bad value is the error writer's 400, naming the allowed range. |
 | `BindingFailureMiddleware` | Answers `BadHttpRequestException` (malformed JSON, `limit=abc`, a missing parameter) through the error writer, and a bare 400 the endpoint set without a body (how the request delegate generator reports a bad optional parameter). |
 | `JsonResponse<T>` | A response variant's JSON body with its status, serialized through the app's `JsonOptions` (no reflection, so it suits Native AOT). |
 | `TextResponse`, `StreamResponse` | A `text/*` body written as is; a binary body copied from a `Stream` as it is read, then disposed. |
@@ -113,7 +114,7 @@ options:
 A handler is a class marked `[OperationHandler]` that implements the generated interface and returns one of the declared responses. A success body converts implicitly; errors are named:
 
 ```cs
-// ../../tests/Olve.TypeSpec.Conformance/FixtureHandlers.cs#L322-L336
+// ../../tests/Olve.TypeSpec.Conformance/FixtureHandlers.cs#L351-L365
 
 /// <summary>A union in the response: the stored data decides the variant; it converts implicitly to <c>Ok</c>.</summary>
 [OperationHandler]
@@ -135,7 +136,7 @@ internal sealed class GetShape : IShapesGetHandler
 A discriminated union in a request arrives as the abstract record; the handler switches on the variant records:
 
 ```cs
-// ../../tests/Olve.TypeSpec.Conformance/FixtureHandlers.cs#L306-L320
+// ../../tests/Olve.TypeSpec.Conformance/FixtureHandlers.cs#L335-L349
 
 /// <summary>A union in the request: the handler switches on the variant records.</summary>
 [OperationHandler]
@@ -224,12 +225,49 @@ scalar StoredWidgetId extends Uuid;
 
 The service references Olve.Utilities. See the emitter's README for the details.
 
+### Paging
+
+A list operation opts into offset paging with the emitter's `@paged` decorator, returning the emitter's `Slice<T>`. It gets the optional query parameters `offset` (default 0) and `limit` (default `defaultLimit`, at most `maxLimit`; 20 and 500 when not given):
+
+```ts
+// ../typespec-csharp/test/fixtures/widgets.tsp#L191-L197
+
+@route("/widget-pages")
+interface WidgetPages {
+  /** Pages through the widgets, oldest first; `color` filters them. */
+  @paged(#{ defaultLimit: 2, maxLimit: 5 })
+  @get
+  list(@query color?: Color): Slice<Widget> | BadRequest;
+}
+```
+
+The request carries an `OffsetPagination Pagination`, already checked: a negative offset or a limit outside 1..maxLimit is a 400 from the `IApiErrorWriter` naming the allowed range (`'limit' must be between 1 and 5, but was 6.`), and the handler doesn't run. `Slice<T>` is Olve.Utilities' own, so the handler orders its items and pages them with `Paginate`; the slice converts implicitly to `Ok` and is written as `{ items, offset, limit, totalCount }`:
+
+```cs
+// ../../tests/Olve.TypeSpec.Conformance/FixtureHandlers.cs#L223-L234
+
+[OperationHandler]
+internal sealed class ListWidgetPages : IWidgetPagesListHandler
+{
+    // Ordered by a field that never changes, ties broken by id, so pages neither skip nor repeat items as the
+    // list grows. Paginate counts the matches and takes the requested slice (an IQueryable is paged by its provider).
+    public Task<WidgetPagesListResponse> HandleAsync(WidgetPagesListRequest request, CancellationToken cancellationToken) =>
+        Task.FromResult<WidgetPagesListResponse>(PagedWidgets
+            .Where(w => request.Color is null || w.Color == request.Color)
+            .OrderBy(w => w.CreatedAt)
+            .ThenBy(w => w.Id)
+            .Paginate(request.Pagination));
+}
+```
+
+Order by a field that never changes and break ties by id: over any other order, pages skip and repeat items as the list changes. The service references Olve.Utilities. See the emitter's README for the details.
+
 ### Server-sent events
 
 An operation returning `SSEStream<Events>` of an `@events` union (every variant a JSON model whose `type` literal is its event name) gets a response union whose `Ok` carries `IAsyncEnumerable<ServerSentEvent<Events>>`:
 
 ```ts
-// ../typespec-csharp/test/fixtures/widgets.tsp#L216-L231
+// ../typespec-csharp/test/fixtures/widgets.tsp#L226-L241
 
 /** The widget event stream. */
 @TypeSpec.Events.events
@@ -252,7 +290,7 @@ interface WidgetEvents {
 The handler yields events; the runtime writes each one as a frame named by the variant's `type`, with the item's `Id` as the SSE id (`null` for heartbeats, so `Last-Event-ID` never points at one). Nothing is kept per connection: `Last-Event-ID` is an ordinary header parameter the handler reads to decide where to resume, reconnecting is the client's job, and the stream ends quietly when the client disconnects or the app stops.
 
 ```cs
-// ../../tests/Olve.TypeSpec.Conformance/FixtureHandlers.cs#L164-L195
+// ../../tests/Olve.TypeSpec.Conformance/FixtureHandlers.cs#L165-L196
 
 /// <summary>
 /// A finite stream: a ping (no id), then <c>widget.changed</c> (id 1) and <c>widget.removed</c>

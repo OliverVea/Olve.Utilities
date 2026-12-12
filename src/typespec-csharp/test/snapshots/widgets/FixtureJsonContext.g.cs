@@ -17,6 +17,7 @@ namespace Fixture.Api;
 [JsonSerializable(typeof(FixtureErrorEnvelope))]
 [JsonSerializable(typeof(IReadOnlyList<Widget>))]
 [JsonSerializable(typeof(IReadOnlyList<string>))]
+[JsonSerializable(typeof(Olve.Utilities.Paginations.Slice<Widget>))]
 [JsonSerializable(typeof(Priority))]
 [JsonSerializable(typeof(Shape))]
 [JsonSerializable(typeof(Widget))]

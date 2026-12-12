@@ -81,6 +81,14 @@ public class ResponseConformanceTests(FixtureApp fixture)
         yield return () => new("WidgetLinks_create", "id not a uuid in the body (binding failure)", 400, c => c.PostAsync($"/api/widget-links/{Ids.A}", Json(LinkBody(to: "\"w1\""))));
         yield return () => new("WidgetLinks_create", "id not a uuid in the path (binding failure)", 400, c => c.PostAsync("/api/widget-links/w1", Json(LinkBody())));
 
+        // GET /api/widget-pages (@paged: a Slice, offset and limit checked before the handler)
+        yield return () => new("WidgetPages_list", "the default limit", 200, c => c.GetAsync("/api/widget-pages"));
+        yield return () => new("WidgetPages_list", "offset, limit and a filter", 200, c => c.GetAsync("/api/widget-pages?color=red&offset=1&limit=5"));
+        yield return () => new("WidgetPages_list", "past the end", 200, c => c.GetAsync("/api/widget-pages?offset=10"));
+        yield return () => new("WidgetPages_list", "limit over the maximum", 400, c => c.GetAsync("/api/widget-pages?limit=6"));
+        yield return () => new("WidgetPages_list", "negative offset and zero limit", 400, c => c.GetAsync("/api/widget-pages?offset=-1&limit=0"));
+        yield return () => new("WidgetPages_list", "limit not a number (binding failure)", 400, c => c.GetAsync("/api/widget-pages?limit=abc"));
+
         // GET /api/widget-events (an SSE stream: every event's data against its event's schema)
         yield return () => new("WidgetEvents_stream", "every event", 200, c => c.GetAsync("/api/widget-events"));
         yield return () => new("WidgetEvents_stream", "filtered by an explode:false list", 200, c => c.GetAsync("/api/widget-events?type=widget.changed,ping"));

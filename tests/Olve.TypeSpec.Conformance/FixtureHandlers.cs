@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Olve.Utilities.Ids;
+using Olve.Utilities.Paginations;
 
 namespace Olve.TypeSpec.Conformance;
 
@@ -202,6 +203,34 @@ public static class FixtureHandlers
     {
         public Task<TagsEchoResponse> HandleAsync(TagsEchoRequest request, CancellationToken cancellationToken) =>
             Task.FromResult<TagsEchoResponse>(new TagsEchoResponse.Ok(request.Names));
+    }
+
+    #endregion
+
+    /// <summary>
+    /// The widgets <c>WidgetPages_list</c> pages through: seven, created a minute apart (listed newest first, so
+    /// the handler's order shows), every third one red.
+    /// </summary>
+    public static readonly IReadOnlyList<Widget> PagedWidgets = [.. Enumerable.Range(0, 7).Reverse().Select(i => SampleWidget() with
+    {
+        Id = new Guid(i + 1, 0, 0, new byte[8]),
+        Name = $"widget {i}",
+        Color = i % 3 == 0 ? Color.Red : Color.Green,
+        CreatedAt = DateTimeOffset.UnixEpoch.AddMinutes(i),
+    })];
+
+    #region paging
+    [OperationHandler]
+    internal sealed class ListWidgetPages : IWidgetPagesListHandler
+    {
+        // Ordered by a field that never changes, ties broken by id, so pages neither skip nor repeat items as the
+        // list grows. Paginate counts the matches and takes the requested slice (an IQueryable is paged by its provider).
+        public Task<WidgetPagesListResponse> HandleAsync(WidgetPagesListRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult<WidgetPagesListResponse>(PagedWidgets
+                .Where(w => request.Color is null || w.Color == request.Color)
+                .OrderBy(w => w.CreatedAt)
+                .ThenBy(w => w.Id)
+                .Paginate(request.Pagination));
     }
 
     #endregion
