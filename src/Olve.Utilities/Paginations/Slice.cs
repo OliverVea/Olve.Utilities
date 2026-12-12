@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json.Serialization;
 
 namespace Olve.Utilities.Paginations;
 
@@ -10,6 +11,10 @@ namespace Olve.Utilities.Paginations;
 /// <param name="Offset">Zero-based index of the first item of this slice within the collection.</param>
 /// <param name="Limit">Maximum number of items per slice.</param>
 /// <param name="TotalCount">Total number of items in the collection.</param>
+/// <remarks>
+///     Serializes to <c>{ items, offset, limit, totalCount }</c> (web defaults): <see cref="HasMore" /> and
+///     <see cref="Next" /> follow from those and are left out.
+/// </remarks>
 public sealed record Slice<T>(
     IReadOnlyList<T> Items,
     int Offset,
@@ -19,12 +24,14 @@ public sealed record Slice<T>(
     /// <summary>
     ///     Whether more items exist after this slice.
     /// </summary>
+    [JsonIgnore]
     public bool HasMore => Offset + Limit < TotalCount;
 
     /// <summary>
     ///     The <see cref="OffsetPagination" /> that would fetch the next slice, or
     ///     <c>null</c> when this is the last slice.
     /// </summary>
+    [JsonIgnore]
     public OffsetPagination? Next => HasMore ? new OffsetPagination(Offset + Limit, Limit) : null;
 
     /// <summary>

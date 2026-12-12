@@ -71,25 +71,14 @@ public class SliceTests
     }
 
     [Test]
-    public async Task Serialize_DefaultOptions_ProducesObjectWithItemsAndMetadata()
+    public async Task Serialize_DefaultOptions_WritesItemsOffsetLimitAndTotalCountOnly()
     {
+        // HasMore and Next follow from the four; the wire is the TypeSpec Slice<T> of a @paged operation.
         var slice = new Slice<string>(["a", "b"], Offset: 3, Limit: 2, TotalCount: 6);
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
-        var json = JsonSerializer.Serialize(slice, options);
+        var json = JsonSerializer.Serialize(slice, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-
-        await Assert.That(root.ValueKind).IsEqualTo(JsonValueKind.Object);
-        await Assert.That(root.GetProperty("items").GetArrayLength()).IsEqualTo(2);
-        await Assert.That(root.GetProperty("items")[0].GetString()).IsEqualTo("a");
-        await Assert.That(root.GetProperty("offset").GetInt32()).IsEqualTo(3);
-        await Assert.That(root.GetProperty("limit").GetInt32()).IsEqualTo(2);
-        await Assert.That(root.GetProperty("totalCount").GetInt32()).IsEqualTo(6);
-        await Assert.That(root.GetProperty("hasMore").GetBoolean()).IsTrue();
-        await Assert.That(root.GetProperty("next").GetProperty("offset").GetInt32()).IsEqualTo(5);
-        await Assert.That(root.GetProperty("next").GetProperty("limit").GetInt32()).IsEqualTo(2);
+        await Assert.That(json).IsEqualTo("""{"items":["a","b"],"offset":3,"limit":2,"totalCount":6}""");
     }
 
     [Test]

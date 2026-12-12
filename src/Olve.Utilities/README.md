@@ -180,7 +180,7 @@ var text = DateTimeFormatter.FormatTimeAgo(now, then); // "2 days ago"
 
 ### Pagination
 
-`OffsetPagination` addresses a list by offset and limit; `Slice<T>` wraps the items with the total count and navigation metadata. `Validate(max)` returns a `Result`, `Clamp(default, max)` fixes up out-of-range values (the bounds are always passed explicitly), and `.Paginate(...)` works on `IEnumerable<T>` and `IQueryable<T>`.
+`OffsetPagination` addresses a list by offset and limit; `Slice<T>` wraps the items with the total count and navigation metadata. `Validate(max)` returns a `Result`, `Clamp(default, max)` fixes up out-of-range values (the bounds are always passed explicitly), and `.Paginate(...)` works on `IEnumerable<T>` and `IQueryable<T>`. A `Slice<T>` serializes as `{ items, offset, limit, totalCount }`.
 
 ```cs
 // ../../tests/Olve.Utilities.Tests/ReadmeDemo.cs#L177-L184
