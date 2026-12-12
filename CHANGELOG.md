@@ -1,3 +1,10 @@
+## v0.65.0 (2026-12-12)
+
+### Feat
+
+- **typespec-csharp**: @paged offset paging with Slice<T>
+- **paginations**: Slice<T> serializes as items, offset, limit and totalCount only
+
 ## v0.64.0 (2026-12-08)
 
 ### Feat
