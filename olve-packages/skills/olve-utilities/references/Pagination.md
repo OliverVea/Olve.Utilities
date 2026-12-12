@@ -63,6 +63,8 @@ public sealed record Slice<T>(IReadOnlyList<T> Items, int Offset, int Limit, int
 }
 ```
 
+JSON (web defaults): `{ "items": [...], "offset": 0, "limit": 20, "totalCount": 57 }`. `HasMore` and `Next` are `[JsonIgnore]`: they follow from the four. This is the wire shape of a TypeSpec `@paged` operation's `Slice<T>` (see the olve-typespec skill).
+
 ## PaginationExtensions
 
 ```csharp
