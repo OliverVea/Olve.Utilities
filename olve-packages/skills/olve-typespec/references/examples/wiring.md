@@ -21,6 +21,7 @@ public static class FixtureApi
         typeof(ITagsEchoHandler),
         typeof(IWidgetEventsStreamHandler),
         typeof(IWidgetLinksCreateHandler),
+        typeof(IWidgetPagesListHandler),
         typeof(IWidgetsCreateHandler),
         typeof(IWidgetsDeleteHandler),
         typeof(IWidgetsListHandler),
@@ -119,6 +120,26 @@ public static class FixtureApi
             .WithMetadata(FixtureOperations.WidgetLinksCreate)
             .WithRequestValidation<WidgetLink, WidgetLinkValidator>(FixtureOperations.WidgetLinksCreate)
             .Produces<WidgetLink>(200)
+            .Produces<FixtureErrorEnvelope>(400),
+        WidgetPagesList = app.MapGet("/api/widget-pages", async (
+                [FromServices] IWidgetPagesListHandler handler,
+                [FromServices] IApiErrorWriter errors,
+                [FromQuery(Name = "color")] string? color,
+                [FromQuery(Name = "offset")] int? offset,
+                [FromQuery(Name = "limit")] int? limit,
+                CancellationToken ct) =>
+            {
+                var pagination = new Olve.Utilities.Paginations.OffsetPagination(offset ?? 0, limit ?? 2);
+                if (OffsetPaging.Invalid(pagination.Offset, pagination.Limit, 5, errors, FixtureOperations.WidgetPagesList) is { } invalid)
+                {
+                    return invalid;
+                }
+
+                return (await handler.HandleAsync(new WidgetPagesListRequest(color is null ? null : FixtureParameters.ParseColor(color, "color"), pagination), ct)).ToHttpResult();
+            })
+            .WithName("WidgetPages_list")
+            .WithMetadata(FixtureOperations.WidgetPagesList)
+            .Produces<Olve.Utilities.Paginations.Slice<Widget>>(200)
             .Produces<FixtureErrorEnvelope>(400),
         WidgetsCreate = app.MapPost("/api/widgets", async (
                 [FromServices] IWidgetsCreateHandler handler,

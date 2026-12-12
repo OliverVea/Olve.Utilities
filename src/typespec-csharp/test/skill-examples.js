@@ -172,6 +172,21 @@ export async function buildExamples(files) {
       cs(region(handlers, "typed-ids")),
     ].join("\n"),
 
+    "paging.md": [
+      header(
+        "Paging",
+        "`@paged` (from `import \"@olivervea/typespec-csharp\"`, `using Olve.CSharp;`) pages a list operation by offset and limit. It adds the optional query parameters `offset` (default 0) and `limit` (default `defaultLimit`, at most `maxLimit`; library defaults 20 and 500), and the operation returns `Slice<T>` (or a union holding it), whose items have an `id` unless it sets `noId: true`. On the wire a slice is `{ items, offset, limit, totalCount }`; OpenAPI names it `<T>Slice`. The request carries an `OffsetPagination Pagination`, already checked: a negative offset or a limit outside 1..maxLimit is a 400 from the app's `IApiErrorWriter` that names the allowed range, and the handler doesn't run. `Slice<T>` is Olve.Utilities' own, so the handler orders its items and calls `.Paginate(request.Pagination)` (an `IQueryable` is paged by its provider); the slice converts implicitly to `Ok`. **Order by a field that never changes and break ties by id**, or pages skip and repeat items as the list changes. The app references Olve.Utilities.",
+      ),
+      "## Contract\n",
+      tsp("paging"),
+      "\n## Generated\n",
+      cs(declaration(api, "WidgetPagesListRequest"), declaration(api, "WidgetPagesListResponse")),
+      "",
+      cs(endpoint(api, "WidgetPagesList")),
+      "\n## Hand-written handler\n",
+      cs(region(handlers, "paging")),
+    ].join("\n"),
+
     "validation-and-errors.md": [
       header(
         "Validation and the error body",

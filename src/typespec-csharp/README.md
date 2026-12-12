@@ -51,6 +51,7 @@ Generated files belong in a gitignored folder the service's project compiles; `O
 - **Catch-all paths.** `@route("{+path}")` as the last segment maps to `{**path}`. OpenAPI can't express reserved expansion (suppress `@typespec/openapi3/path-reserved-expansion`), so generated clients send `a%2Fb`; the binding accepts it as `a/b` and refuses a `.` or `..` segment (a binding failure).
 - **Raw request bodies.** A `bytes` body with a non-JSON content type (`@header contentType: "*/*"` for any) is the request stream, unread, so a webhook signature over the exact bytes verifies. The handler reads it with its own size limit.
 - **Typed ids (opt-in).** A uuid is `Guid` unless tagged. `@id(Model)` on a uuid-format string scalar makes every property and path/query parameter of that scalar Olve.Utilities' `Id<T>` (nullable and arrays included); `T` is the model's generated record, or the C# type given as the second argument. See [Typed ids](#typed-ids).
+- **Paging.** `@paged` on a list operation adds the optional `offset` and `limit` query parameters; it returns `Slice<T>`, which is Olve.Utilities' `Slice<T>` in C# and `{ items, offset, limit, totalCount }` on the wire. The request carries a checked `OffsetPagination`. See [Paging](#paging).
 - **Validation.** Constraints on a request body become a validator that runs before the handler; failures and binding failures are answered by the app's `IApiErrorWriter`, in the contract's terms (the matched operation's declared statuses are at hand).
 - **Types no operation reaches (opt-in).** `@emitTypes` on a namespace emits every model, enum and named union declared in it, on a model, union or enum just that one: the messages of a WebSocket or a queue, a file format. A contract of types alone gets no `…Api.g.cs`. See [Types without an operation](#types-without-an-operation).
 
@@ -76,6 +77,30 @@ scalar Uuid extends string;
 - `@id` can also tag one property or parameter. To keep the main spec free of C# hints, apply it from a separate file: `@@id(CharacterId, Character);`.
 - The wire is unchanged: a uuid string. `@id` doesn't imply the format, so keep `@format("uuid")` (on a base scalar, as above) for OpenAPI and other clients. A value that isn't a uuid is a binding failure.
 - `@id` on anything but a uuid-format string is an error (`id-not-uuid`): `Id<T>` is backed by a `Guid`. `explode: false` query lists of ids are reported as unsupported.
+
+## Paging
+
+`@paged` pages a list operation by offset and limit:
+
+```tsp
+import "@olivervea/typespec-csharp";
+
+using Olve.CSharp;
+
+@paged(#{ defaultLimit: 20, maxLimit: 500 })
+@get
+@route("runs")
+op list(@query status?: RunStatus): Slice<Run> | BadRequest;
+```
+
+- It adds the optional query parameters `offset` (default 0, at least 0) and `limit` (default `defaultLimit`, 1..`maxLimit`), with their range in OpenAPI. Both options are optional; the library defaults are 20 and 500. Contracts don't declare `offset` or `limit` themselves.
+- The operation returns `Slice<T>` (from this library), or a union holding it: `{ items: T[], offset, limit, totalCount }`. OpenAPI names it after its item type (`RunSlice`). `totalCount` is always there.
+- `T` has an `id`, so a client fetching page after page can drop an item it has already seen. Items without one need `@paged(#{ noId: true })`.
+- Errors: `paged-return-type` (the operation doesn't return `Slice<T>`), `paged-no-id`, `paged-limits` (`defaultLimit` not in 1..`maxLimit`) and `paged-parameter` (the operation declares `offset` or `limit` itself).
+- In C#, `Slice<T>` is Olve.Utilities' `Olve.Utilities.Paginations.Slice<T>` (the app references [Olve.Utilities](https://www.nuget.org/packages/Olve.Utilities)), and the request record carries `OffsetPagination Pagination`, with the default limit applied. Before the handler runs, a negative offset or a limit outside the range is a 400 from the app's `IApiErrorWriter` naming the allowed range (`'limit' must be between 1 and 500, but was 900.`); `limit=abc` is a binding failure, as for any parameter. Declare a 400 (`| BadRequest`) so the error body reaches the client; a typical error writer answers an undeclared status with the bare status.
+- The handler orders the items and pages them: `return items.OrderBy(r => r.StartedAt).ThenBy(r => r.Id).Paginate(request.Pagination);` (an `IQueryable` is counted and paged by its provider). The `Slice<T>` converts implicitly to `Ok`. Returning the unpaged `IEnumerable<T>` itself isn't possible: C# allows no implicit conversion from an interface.
+- **Order by a field that never changes, and break ties by id.** Over any other order, items move between pages as the list changes, and pages skip or repeat them. The emitter can't check this.
+- The options are an object, so later ones (such as a cursor mode) add to it without breaking contracts.
 
 ## Types without an operation
 
@@ -112,7 +137,7 @@ union Message {
 
 ## Conformance
 
-The emitter is proven once, in this repository: `test/emitter.test.js` snapshots the output of `test/fixtures/widgets.tsp` and `test/fixtures/messages.tsp` (types only, `@emitTypes`), and `tests/Olve.TypeSpec.Conformance` (.NET) compiles that output with the runtime, hosts it with trivial handlers and checks every operation and response over HTTP against the fixture's OpenAPI document; `tests/Olve.TypeSpec.AotSmoke` publishes the same app with Native AOT and checks a few requests and the messages' round trips against the binary. Services built on it test only their own behaviour.
+The emitter is proven once, in this repository: `test/emitter.test.js` snapshots the output of `test/fixtures/widgets.tsp` and `test/fixtures/messages.tsp` (types only, `@emitTypes`) and checks the errors of `test/fixtures/ids-invalid.tsp` and `test/fixtures/paged-invalid.tsp`, and `tests/Olve.TypeSpec.Conformance` (.NET) compiles that output with the runtime, hosts it with trivial handlers and checks every operation and response over HTTP against the fixture's OpenAPI document; `tests/Olve.TypeSpec.AotSmoke` publishes the same app with Native AOT and checks a few requests and the messages' round trips against the binary. Services built on it test only their own behaviour.
 
 ```bash
 npm test                                   # snapshots; UPDATE_SNAPSHOTS=1 npm test to accept new output

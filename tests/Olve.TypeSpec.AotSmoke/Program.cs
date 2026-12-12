@@ -23,7 +23,7 @@ const string IdB = "0b5c1d36-0f5e-4a8e-9b1a-6f3a2c1d0e02";
 const string link = $$"""{"from":"{{IdA}}","to":["{{IdA}}"],"stored":"{{IdB}}","label":"l"}""";
 var tooLong = widget.Replace("\"name\":\"w\"", $"\"name\":\"{new string('x', 51)}\"");
 
-// Request and response bodies, a union in both, the validator and error writer, an event stream, and typed ids.
+// Request and response bodies, a union in both, the validator and error writer, an event stream, typed ids and paging.
 var checks = new (string Name, Func<Task<HttpResponseMessage>> Send, int Status, string Contains)[]
 {
     ("create a widget", () => client.PostAsync("/api/widgets", Json(widget)), 201, "\"kind\":\"square\""),
@@ -31,6 +31,8 @@ var checks = new (string Name, Func<Task<HttpResponseMessage>> Send, int Status,
     ("get a shape", () => client.GetAsync("/api/shapes/c-1"), 200, "\"radius\":1.5"),
     ("stream events", () => client.GetAsync("/api/widget-events"), 200, "event: widget.changed"),
     ("typed ids", () => client.PostAsync($"/api/widget-links/{IdA}?after={IdB}", Json(link)), 200, $"\"to\":[\"{IdB}\",\"{IdA}\"]"),
+    ("a page", () => client.GetAsync("/api/widget-pages?offset=1&limit=3"), 200, "\"offset\":1,\"limit\":3,\"totalCount\":7}"),
+    ("a limit over the maximum", () => client.GetAsync("/api/widget-pages?limit=6"), 400, "between 1 and 5"),
 };
 
 var failures = 0;

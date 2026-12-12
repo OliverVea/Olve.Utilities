@@ -362,6 +362,48 @@ public abstract record WidgetLinksCreateResponse : IOperationResponse
 /// <summary>Links the widget in the path; `after` orders it after another link's widget.</summary>
 public interface IWidgetLinksCreateHandler : IOperationHandler<WidgetLinksCreateRequest, WidgetLinksCreateResponse>;
 
+/// <summary>Input of <c>WidgetPages_list</c> (GET /api/widget-pages).</summary>
+public sealed record WidgetPagesListRequest(Color? Color, Olve.Utilities.Paginations.OffsetPagination Pagination);
+
+/// <summary>The responses <c>WidgetPages_list</c> declares; its handler returns one.</summary>
+public abstract record WidgetPagesListResponse : IOperationResponse
+{
+    private WidgetPagesListResponse()
+    {
+    }
+
+    /// <inheritdoc />
+    public abstract int Status { get; }
+
+    /// <inheritdoc />
+    public abstract IResult ToHttpResult();
+
+    /// <summary>200.</summary>
+    public sealed record Ok(Olve.Utilities.Paginations.Slice<Widget> Body) : WidgetPagesListResponse
+    {
+        /// <inheritdoc />
+        public override int Status => 200;
+
+        /// <inheritdoc />
+        public override IResult ToHttpResult() => new JsonResponse<Olve.Utilities.Paginations.Slice<Widget>>(Body, 200);
+    }
+
+    /// <summary>400.</summary>
+    public sealed record BadRequest(FixtureErrorEnvelope Body) : WidgetPagesListResponse
+    {
+        /// <inheritdoc />
+        public override int Status => 400;
+
+        /// <inheritdoc />
+        public override IResult ToHttpResult() => new JsonResponse<FixtureErrorEnvelope>(Body, 400);
+    }
+
+    public static implicit operator WidgetPagesListResponse(Olve.Utilities.Paginations.Slice<Widget> body) => new Ok(body);
+}
+
+/// <summary>Pages through the widgets, oldest first; `color` filters them.</summary>
+public interface IWidgetPagesListHandler : IOperationHandler<WidgetPagesListRequest, WidgetPagesListResponse>;
+
 /// <summary>Input of <c>Widgets_create</c> (POST /api/widgets).</summary>
 public sealed record WidgetsCreateRequest(WidgetCreate Body);
 
@@ -554,6 +596,7 @@ public static class FixtureOperations
     public static readonly ApiOperation TagsEcho = new("Tags_echo", [200], []);
     public static readonly ApiOperation WidgetEventsStream = new("WidgetEvents_stream", [200], [400]);
     public static readonly ApiOperation WidgetLinksCreate = new("WidgetLinks_create", [200], [400]);
+    public static readonly ApiOperation WidgetPagesList = new("WidgetPages_list", [200], [400]);
     public static readonly ApiOperation WidgetsCreate = new("Widgets_create", [201, 202], [400]);
     public static readonly ApiOperation WidgetsDelete = new("Widgets_delete", [204], [404]);
     public static readonly ApiOperation WidgetsList = new("Widgets_list", [200], []);
@@ -572,6 +615,7 @@ public sealed class FixtureEndpoints
     public required RouteHandlerBuilder TagsEcho { get; init; }
     public required RouteHandlerBuilder WidgetEventsStream { get; init; }
     public required RouteHandlerBuilder WidgetLinksCreate { get; init; }
+    public required RouteHandlerBuilder WidgetPagesList { get; init; }
     public required RouteHandlerBuilder WidgetsCreate { get; init; }
     public required RouteHandlerBuilder WidgetsDelete { get; init; }
     public required RouteHandlerBuilder WidgetsList { get; init; }
@@ -592,6 +636,7 @@ public static class FixtureApi
         typeof(ITagsEchoHandler),
         typeof(IWidgetEventsStreamHandler),
         typeof(IWidgetLinksCreateHandler),
+        typeof(IWidgetPagesListHandler),
         typeof(IWidgetsCreateHandler),
         typeof(IWidgetsDeleteHandler),
         typeof(IWidgetsListHandler),
@@ -690,6 +735,26 @@ public static class FixtureApi
             .WithMetadata(FixtureOperations.WidgetLinksCreate)
             .WithRequestValidation<WidgetLink, WidgetLinkValidator>(FixtureOperations.WidgetLinksCreate)
             .Produces<WidgetLink>(200)
+            .Produces<FixtureErrorEnvelope>(400),
+        WidgetPagesList = app.MapGet("/api/widget-pages", async (
+                [FromServices] IWidgetPagesListHandler handler,
+                [FromServices] IApiErrorWriter errors,
+                [FromQuery(Name = "color")] string? color,
+                [FromQuery(Name = "offset")] int? offset,
+                [FromQuery(Name = "limit")] int? limit,
+                CancellationToken ct) =>
+            {
+                var pagination = new Olve.Utilities.Paginations.OffsetPagination(offset ?? 0, limit ?? 2);
+                if (OffsetPaging.Invalid(pagination.Offset, pagination.Limit, 5, errors, FixtureOperations.WidgetPagesList) is { } invalid)
+                {
+                    return invalid;
+                }
+
+                return (await handler.HandleAsync(new WidgetPagesListRequest(color is null ? null : FixtureParameters.ParseColor(color, "color"), pagination), ct)).ToHttpResult();
+            })
+            .WithName("WidgetPages_list")
+            .WithMetadata(FixtureOperations.WidgetPagesList)
+            .Produces<Olve.Utilities.Paginations.Slice<Widget>>(200)
             .Produces<FixtureErrorEnvelope>(400),
         WidgetsCreate = app.MapPost("/api/widgets", async (
                 [FromServices] IWidgetsCreateHandler handler,

@@ -255,3 +255,39 @@ test("@id on anything but a uuid-format string is an error", async () => {
     ["NotUuid", "count", "email", "many"].map((name) => [name, message]),
   );
 });
+
+test("@paged binds offset and limit into a validated OffsetPagination and answers Olve.Utilities' Slice<T>", async () => {
+  const { files } = await emit("widgets", ERROR_ENVELOPE);
+  const api = files["FixtureApi.g.cs"];
+  const slice = "Olve.Utilities.Paginations.Slice<Widget>";
+  // The request carries one pagination instead of offset and limit parameters.
+  assert.ok(
+    api.includes(
+      "record WidgetPagesListRequest(Color? Color, Olve.Utilities.Paginations.OffsetPagination Pagination);",
+    ),
+  );
+  // The defaults apply before the check; a bad value is the error writer's 400 and the handler never runs.
+  assert.ok(api.includes("new Olve.Utilities.Paginations.OffsetPagination(offset ?? 0, limit ?? 2);"));
+  assert.ok(
+    api.includes(
+      "if (OffsetPaging.Invalid(pagination.Offset, pagination.Limit, 5, errors, FixtureOperations.WidgetPagesList) is { } invalid)",
+    ),
+  );
+  // Slice<T> is Olve.Utilities' own (what .Paginate answers), converting implicitly to Ok; it isn't generated.
+  assert.ok(api.includes(`public sealed record Ok(${slice} Body) : WidgetPagesListResponse`));
+  assert.ok(api.includes(`implicit operator WidgetPagesListResponse(${slice} body) => new Ok(body);`));
+  assert.doesNotMatch(files["FixtureModels.g.cs"], /record \w*Slice/);
+  assert.ok(files["FixtureJsonContext.g.cs"].includes(`[JsonSerializable(typeof(${slice}))]`));
+});
+
+test("@paged misuse is an error", async () => {
+  const { diagnostics } = await emit("paged-invalid");
+  const lib = "error @olivervea/typespec-csharp";
+  assert.deepEqual(diagnosticCodes(diagnostics).sort(), [
+    `${lib}/paged-limits: @paged needs 1 <= defaultLimit <= maxLimit; got defaultLimit 0, maxLimit 500.`,
+    `${lib}/paged-limits: @paged needs 1 <= defaultLimit <= maxLimit; got defaultLimit 50, maxLimit 10.`,
+    `${lib}/paged-no-id: The items of a @paged operation have an \`id\` (clients drop items they have already seen by it); 'Note' has none. Add one, or set \`noId: true\`.`,
+    `${lib}/paged-parameter: A @paged operation gets its 'limit' parameter from @paged; remove its own.`,
+    `${lib}/paged-return-type: A @paged operation returns Slice<T>, or a union holding it.`,
+  ]);
+});

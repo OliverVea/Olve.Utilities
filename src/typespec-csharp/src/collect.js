@@ -26,7 +26,7 @@ import {
 } from "@typespec/http";
 import { getContentType, isEvents } from "@typespec/events";
 import { getStreamOf } from "@typespec/streams";
-import { getEmitTypeRoots, getIdTag, isUuid } from "./decorators.js";
+import { getEmitTypeRoots, getIdTag, getPaged, getSliceItem, isUuid } from "./decorators.js";
 import { reportDiagnostic } from "./lib.js";
 import { camel, ordinal, pascal } from "./names.js";
 
@@ -79,6 +79,8 @@ const VALUE_TYPES = new Set([
 const JSON_ELEMENT = "System.Text.Json.JsonElement";
 // `@id` scalars: Olve.Utilities' typed id, a struct.
 const TYPED_ID = "Olve.Utilities.Ids.Id<";
+// `Slice<T>` of the library (lib/main.tsp): Olve.Utilities' own, so `.Paginate(...)` answers it as is.
+const SLICE = "Olve.Utilities.Paginations.Slice<";
 const isValueType = (t) => VALUE_TYPES.has(t) || t.startsWith(TYPED_ID);
 const STREAM = "System.IO.Stream";
 const EVENT_STREAM = "text/event-stream";
@@ -318,13 +320,16 @@ export function collect(program, options = {}) {
         return "string";
       case "Number":
         return Number.isInteger(type.value) ? "int" : "double";
-      case "Model":
+      case "Model": {
+        const item = getSliceItem(type);
+        if (item) return `${SLICE}${csType(item, vis, undefined, `${hint}Item`)}>`;
         if (isArrayModelType(type))
           return `IReadOnlyList<${csType(type.indexer.value, vis, undefined, `${hint}Item`)}>`;
         if (isRecordModelType(type)) {
           return `IReadOnlyDictionary<string, ${csType(type.indexer.value, vis, undefined, `${hint}Value`)}>`;
         }
         return modelType(type, vis, hint);
+      }
       case "Union":
         return unionType(type, vis, prop, hint);
       case "UnionVariant":
@@ -419,7 +424,10 @@ export function collect(program, options = {}) {
 
     const b = http.parameters.body;
     const params = [];
+    // @paged's `offset` and `limit` bind into one validated OffsetPagination (render.js), not parameters of their own.
+    const paged = getPaged(program, op);
     for (const p of http.parameters.parameters) {
+      if (paged && (p.param === paged.offset || p.param === paged.limit)) continue;
       // A body's literal content type is the contract's, not the caller's choice: nothing to bind.
       if (p.param === b?.contentTypeProperty && p.param.type.kind === "String") continue;
       if (!["path", "query", "header"].includes(p.type)) {
@@ -490,6 +498,7 @@ export function collect(program, options = {}) {
       route,
       doc: getDoc(program, op),
       params,
+      paging: paged ? { defaultLimit: paged.defaultLimit, maxLimit: paged.maxLimit } : undefined,
       body,
       successes,
       errors,
