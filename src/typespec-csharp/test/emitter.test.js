@@ -266,13 +266,15 @@ test("@paged binds offset and limit into a validated OffsetPagination and answer
       "record WidgetPagesListRequest(Color? Color, Olve.Utilities.Paginations.OffsetPagination Pagination);",
     ),
   );
-  // The defaults apply before the check; a bad value is the error writer's 400 and the handler never runs.
-  assert.ok(api.includes("new Olve.Utilities.Paginations.OffsetPagination(offset ?? 0, limit ?? 2);"));
+  // offset and limit bind raw, so a non-number is OffsetPaging's 400 naming the parameter, even under Native AOT;
+  // the defaults and the range come from the operation's Paging, and the handler never runs on a bad value.
+  assert.ok(api.includes('[FromQuery(Name = "limit")] string[]? limit'));
   assert.ok(
     api.includes(
-      "if (OffsetPaging.Invalid(pagination.Offset, pagination.Limit, 5, errors, FixtureOperations.WidgetPagesList) is { } invalid)",
+      "if (OffsetPaging.Bind(offset, limit, FixtureOperations.WidgetPagesList, errors, out var boundOffset, out var boundLimit) is { } invalid)",
     ),
   );
+  assert.ok(api.includes('new("WidgetPages_list", [200], [400]) { Paging = new(2, 5) };'));
   // Slice<T> is Olve.Utilities' own (what .Paginate answers), converting implicitly to Ok; it isn't generated.
   assert.ok(api.includes(`public sealed record Ok(${slice} Body) : WidgetPagesListResponse`));
   assert.ok(api.includes(`implicit operator WidgetPagesListResponse(${slice} body) => new Ok(body);`));

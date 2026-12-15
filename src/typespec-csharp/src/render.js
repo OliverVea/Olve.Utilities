@@ -131,10 +131,12 @@ export function renderApi(ir, namespace, prefix) {
     out.push(s);
   }
 
-  let table = "/// <summary>Every operation's id, success statuses and declared error statuses.</summary>\n";
+  let table =
+    "/// <summary>Every operation's id, success statuses and declared error statuses (and a paged one's limits).</summary>\n";
   table += `public static class ${prefix}Operations\n{\n`;
   for (const o of ir.operations) {
-    table += `    public static readonly ApiOperation ${o.name} = new(${str(o.operationId)}, [${o.successes.map((r) => r.status).join(", ")}], [${o.errors.map((e) => e.status).join(", ")}]);\n`;
+    const paging = o.paging ? ` { Paging = new(${o.paging.defaultLimit}, ${o.paging.maxLimit}) }` : "";
+    table += `    public static readonly ApiOperation ${o.name} = new(${str(o.operationId)}, [${o.successes.map((r) => r.status).join(", ")}], [${o.errors.map((e) => e.status).join(", ")}])${paging};\n`;
   }
   out.push(`${table}}\n`);
 
@@ -178,7 +180,7 @@ function stringEnumOf(p, ir) {
   return e && !e.numeric ? e.name : undefined;
 }
 
-/** Parses string-enum parameters by their wire values; anything else is a binding failure. */
+/** Parses string-enum parameters by their wire values; anything else is a binding failure naming the parameter. */
 function renderEnumParsers(enums, prefix) {
   let s =
     "/// <summary>Parses string-enum parameters by their wire values (minimal APIs only know member names).</summary>\n";
@@ -187,8 +189,7 @@ function renderEnumParsers(enums, prefix) {
     .map((e) => {
       let m = `    public static ${e.name} Parse${e.name}(string value, string parameter) => value switch\n    {\n`;
       for (const member of e.members) m += `        ${str(member.value)} => ${e.name}.${member.name},\n`;
-      m +=
-        '        _ => throw new BadHttpRequestException($"Failed to bind parameter \\"{parameter}\\" from \\"{value}\\"."),\n';
+      m += `        _ => throw ParameterBindingException.NotOneOf(parameter, value, [${e.members.map((member) => str(member.value)).join(", ")}]),\n`;
       return `${m}    };\n`;
     })
     .join("\n");
@@ -208,7 +209,10 @@ function renderEndpoint(o, ir, prefix) {
       const type = stringEnumOf(p, ir) || p.list ? (p.type.endsWith("?") ? "string?" : "string") : p.type;
       return `[${FROM[p.kind]}(Name = ${str(p.wire)})] ${type} ${p.local}`;
     }),
-    ...(o.paging ? ['[FromQuery(Name = "offset")] int? offset', '[FromQuery(Name = "limit")] int? limit'] : []),
+    // Raw, so a non-number or a repeated value is OffsetPaging's 400 naming the parameter, with or without Native AOT.
+    ...(o.paging
+      ? ['[FromQuery(Name = "offset")] string[]? offset', '[FromQuery(Name = "limit")] string[]? limit']
+      : []),
     // A Stream parameter binds the raw request body, whatever its content type.
     ...(o.body ? [o.body.raw ? `${o.body.type} body` : `[FromBody] ${o.body.type} body`] : []),
     "CancellationToken ct",
@@ -229,13 +233,13 @@ function renderEndpoint(o, ir, prefix) {
   s += ") =>\n";
   if (!o.paging) s += `${i}        ${handle})\n`;
   else {
-    // A missing limit is the default; a bad offset or limit is the IApiErrorWriter's 400, before the handler runs.
-    const { defaultLimit, maxLimit } = o.paging;
+    // A missing limit is the default (ApiOperation.Paging); a bad offset or limit is the IApiErrorWriter's 400,
+    // before the handler runs.
     const b = `${i}        `;
     s += `${i}    {\n`;
-    s += `${b}var pagination = new ${PAGINATION}(offset ?? 0, limit ?? ${defaultLimit});\n`;
-    s += `${b}if (OffsetPaging.Invalid(pagination.Offset, pagination.Limit, ${maxLimit}, errors, ${prefix}Operations.${o.name}) is { } invalid)\n`;
+    s += `${b}if (OffsetPaging.Bind(offset, limit, ${prefix}Operations.${o.name}, errors, out var boundOffset, out var boundLimit) is { } invalid)\n`;
     s += `${b}{\n${b}    return invalid;\n${b}}\n\n`;
+    s += `${b}var pagination = new ${PAGINATION}(boundOffset, boundLimit);\n`;
     s += `${b}return ${handle};\n`;
     s += `${i}    })\n`;
   }

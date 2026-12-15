@@ -14,7 +14,9 @@ namespace Olve.TypeSpec;
 /// (<see cref="TypeSpecApiExtensions.AddTypeSpecApi"/> sets it) so the failures reach the middleware.
 /// A bare 400 that the endpoint set without writing anything is answered the same way: the request
 /// delegate generator (on under Native AOT) answers a failed parse of an optional parameter that
-/// way instead of throwing.
+/// way instead of throwing. A <see cref="ParameterBindingException"/> (the generated code's own binding: string-enum
+/// parameters) reaches the writer as its <see cref="ParameterProblem"/>, so the writer can say which parameter is
+/// wrong and refine the answer per parameter; the framework's own failures carry no parameter name.
 /// </summary>
 public static class BindingFailureMiddleware
 {
@@ -31,7 +33,9 @@ public static class BindingFailureMiddleware
         {
             Logger(context).LogDebug(exception, "Request binding failed on {Path}", context.Request.Path);
             context.Response.Clear();
-            await WriteAsync(context, exception.Message, exception.StatusCode);
+            // The generated code's own binding failures name their parameter; the framework's don't.
+            ResultProblem problem = (exception as ParameterBindingException)?.Problem ?? new ResultProblem(exception.Message);
+            await WriteAsync(context, problem, exception.StatusCode);
             return;
         }
 
@@ -40,15 +44,15 @@ public static class BindingFailureMiddleware
             && response.ContentLength is null && string.IsNullOrEmpty(response.ContentType))
         {
             Logger(context).LogDebug("Request binding failed on {Path} (bare 400)", context.Request.Path);
-            await WriteAsync(context, "A request parameter could not be bound.", StatusCodes.Status400BadRequest);
+            await WriteAsync(context, new ResultProblem("A request parameter could not be bound."), StatusCodes.Status400BadRequest);
         }
     }
 
-    private static Task WriteAsync(HttpContext context, string message, int status)
+    private static Task WriteAsync(HttpContext context, ResultProblem problem, int status)
     {
         var operation = context.GetEndpoint()?.Metadata.GetMetadata<ApiOperation>();
         var result = context.RequestServices.GetRequiredService<IApiErrorWriter>()
-            .InvalidRequest([new ResultProblem(message)], status, operation);
+            .InvalidRequest([problem], status, operation);
         return result.ExecuteAsync(context);
     }
 

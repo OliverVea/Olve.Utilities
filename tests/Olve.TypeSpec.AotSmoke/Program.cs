@@ -33,6 +33,15 @@ var checks = new (string Name, Func<Task<HttpResponseMessage>> Send, int Status,
     ("typed ids", () => client.PostAsync($"/api/widget-links/{IdA}?after={IdB}", Json(link)), 200, $"\"to\":[\"{IdB}\",\"{IdA}\"]"),
     ("a page", () => client.GetAsync("/api/widget-pages?offset=1&limit=3"), 200, "\"offset\":1,\"limit\":3,\"totalCount\":7}"),
     ("a limit over the maximum", () => client.GetAsync("/api/widget-pages?limit=6"), 400, "between 1 and 5"),
+    // Under Native AOT the request delegate generator answers a failed int parse with a bare 400; @paged binds
+    // offset and limit itself, so these name the parameter and the range like an out-of-range value.
+    ("a limit that is not a number", () => client.GetAsync("/api/widget-pages?limit=abc"), 400, "\"field\":\"limit\""),
+    ("a fractional limit", () => client.GetAsync("/api/widget-pages?limit=1.5"), 400, "between 1 and 5, but was \\u00271.5\\u0027"),
+    ("an overflowing limit", () => client.GetAsync("/api/widget-pages?limit=99999999999"), 400, "between 1 and 5, but was \\u002799999999999\\u0027"),
+    ("a repeated limit", () => client.GetAsync("/api/widget-pages?limit=1&limit=2"), 400, "between 1 and 5, but was \\u00271,2\\u0027"),
+    ("an offset that is not a number", () => client.GetAsync("/api/widget-pages?offset=abc"), 400, "\"field\":\"offset\""),
+    ("an empty limit is the default", () => client.GetAsync("/api/widget-pages?limit="), 200, "\"limit\":2,"),
+    ("a string enum outside the contract", () => client.GetAsync("/api/widget-pages?color=blue"), 400, "\"field\":\"color\""),
 };
 
 var failures = 0;

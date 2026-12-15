@@ -584,7 +584,7 @@ public abstract record WidgetsUpdateResponse : IOperationResponse
 
 public interface IWidgetsUpdateHandler : IOperationHandler<WidgetsUpdateRequest, WidgetsUpdateResponse>;
 
-/// <summary>Every operation's id, success statuses and declared error statuses.</summary>
+/// <summary>Every operation's id, success statuses and declared error statuses (and a paged one's limits).</summary>
 public static class FixtureOperations
 {
     public static readonly ApiOperation DeliveriesReceive = new("Deliveries_receive", [200], [413]);
@@ -596,7 +596,7 @@ public static class FixtureOperations
     public static readonly ApiOperation TagsEcho = new("Tags_echo", [200], []);
     public static readonly ApiOperation WidgetEventsStream = new("WidgetEvents_stream", [200], [400]);
     public static readonly ApiOperation WidgetLinksCreate = new("WidgetLinks_create", [200], [400]);
-    public static readonly ApiOperation WidgetPagesList = new("WidgetPages_list", [200], [400]);
+    public static readonly ApiOperation WidgetPagesList = new("WidgetPages_list", [200], [400]) { Paging = new(2, 5) };
     public static readonly ApiOperation WidgetsCreate = new("Widgets_create", [201, 202], [400]);
     public static readonly ApiOperation WidgetsDelete = new("Widgets_delete", [204], [404]);
     public static readonly ApiOperation WidgetsList = new("Widgets_list", [200], []);
@@ -740,16 +740,16 @@ public static class FixtureApi
                 [FromServices] IWidgetPagesListHandler handler,
                 [FromServices] IApiErrorWriter errors,
                 [FromQuery(Name = "color")] string? color,
-                [FromQuery(Name = "offset")] int? offset,
-                [FromQuery(Name = "limit")] int? limit,
+                [FromQuery(Name = "offset")] string[]? offset,
+                [FromQuery(Name = "limit")] string[]? limit,
                 CancellationToken ct) =>
             {
-                var pagination = new Olve.Utilities.Paginations.OffsetPagination(offset ?? 0, limit ?? 2);
-                if (OffsetPaging.Invalid(pagination.Offset, pagination.Limit, 5, errors, FixtureOperations.WidgetPagesList) is { } invalid)
+                if (OffsetPaging.Bind(offset, limit, FixtureOperations.WidgetPagesList, errors, out var boundOffset, out var boundLimit) is { } invalid)
                 {
                     return invalid;
                 }
 
+                var pagination = new Olve.Utilities.Paginations.OffsetPagination(boundOffset, boundLimit);
                 return (await handler.HandleAsync(new WidgetPagesListRequest(color is null ? null : FixtureParameters.ParseColor(color, "color"), pagination), ct)).ToHttpResult();
             })
             .WithName("WidgetPages_list")
@@ -810,6 +810,6 @@ internal static class FixtureParameters
     {
         "red" => Color.Red,
         "green" => Color.Green,
-        _ => throw new BadHttpRequestException($"Failed to bind parameter \"{parameter}\" from \"{value}\"."),
+        _ => throw ParameterBindingException.NotOneOf(parameter, value, ["red", "green"]),
     };
 }

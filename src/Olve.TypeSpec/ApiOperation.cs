@@ -14,6 +14,12 @@ public sealed record ApiOperation(string OperationId, IReadOnlyList<int> Success
     /// <summary>The first (for most operations, the only) declared success status.</summary>
     public int SuccessStatus => SuccessStatuses[0];
 
+    /// <summary>
+    /// The operation's <c>@paged</c> limits (its default and largest <c>limit</c>); <c>null</c> when it isn't paged.
+    /// An app reads them here, e.g. <c>WidgetsOperations.WidgetPagesList.Paging!.MaxLimit</c>, rather than repeating them.
+    /// </summary>
+    public PagingOptions? Paging { get; init; }
+
     /// <summary>Whether the contract declares <paramref name="status"/> for this operation.</summary>
     public bool Declares(int status) => SuccessStatuses.Contains(status) || ErrorStatuses.Contains(status);
 }

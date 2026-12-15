@@ -125,16 +125,16 @@ public static class FixtureApi
                 [FromServices] IWidgetPagesListHandler handler,
                 [FromServices] IApiErrorWriter errors,
                 [FromQuery(Name = "color")] string? color,
-                [FromQuery(Name = "offset")] int? offset,
-                [FromQuery(Name = "limit")] int? limit,
+                [FromQuery(Name = "offset")] string[]? offset,
+                [FromQuery(Name = "limit")] string[]? limit,
                 CancellationToken ct) =>
             {
-                var pagination = new Olve.Utilities.Paginations.OffsetPagination(offset ?? 0, limit ?? 2);
-                if (OffsetPaging.Invalid(pagination.Offset, pagination.Limit, 5, errors, FixtureOperations.WidgetPagesList) is { } invalid)
+                if (OffsetPaging.Bind(offset, limit, FixtureOperations.WidgetPagesList, errors, out var boundOffset, out var boundLimit) is { } invalid)
                 {
                     return invalid;
                 }
 
+                var pagination = new Olve.Utilities.Paginations.OffsetPagination(boundOffset, boundLimit);
                 return (await handler.HandleAsync(new WidgetPagesListRequest(color is null ? null : FixtureParameters.ParseColor(color, "color"), pagination), ct)).ToHttpResult();
             })
             .WithName("WidgetPages_list")
