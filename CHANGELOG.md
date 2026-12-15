@@ -1,3 +1,10 @@
+## v0.66.0 (2026-12-15)
+
+### Feat
+
+- **typespec**: @paged binds offset and limit itself, exposes its limits, marks x-olve-paged; pageAll for TS clients
+- **paginations**: Slice<T>.Map maps items and keeps offset, limit and totalCount
+
 ## v0.65.1 (2026-12-15)
 
 ### Fix
