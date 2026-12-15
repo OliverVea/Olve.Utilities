@@ -2,7 +2,8 @@
 // or any other). Offset paging over a list that changes while it is read shifts items between pages: an item added
 // before the current offset pushes the next page's first items back into view, so they come again. pageAll drops an
 // item whose id it has already yielded. (An item removed before the current offset pulls one item past the next page's
-// start, and that one is missed; offset paging can't avoid this. Read again, or page a list that only grows at its end.)
+// start, and that one is missed; offset paging can't avoid this. Read again, or page a list that only grows at its end.
+// A list that gains a page or more at its head between every two fetches is never read to its end: break when done.)
 
 /**
  * Yields every item of a paged list, fetching page after page from offset 0 until a page comes back empty or the

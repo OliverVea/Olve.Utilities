@@ -119,7 +119,7 @@ for await (const run of pageAll((page) => runsList({ query: { ...page, status: "
 
 - `fetchPage` gets `{ offset }` (and `limit` when the `limit` option is set) and answers the slice, or a Hey API result `{ data, error }` holding it; an `error` is thrown.
 - Options: `limit`, the page size to ask for (else the operation's default); `key`, an item's identity when items have no `id` (`noId: true`).
-- Why drop by id: a list that changes while it is read shifts items between pages. An item added before the current offset pushes the next page's first item back into view, so it comes again; pageAll drops it. An item removed before the current offset pulls one item back past the next page's start, and offset paging misses it. Read again if that matters, or page a list that grows only at its end.
+- Why drop by id: a list that changes while it is read shifts items between pages. An item added before the current offset pushes the next page's first item back into view, so it comes again; pageAll drops it. An item removed before the current offset pulls one item back past the next page's start, and offset paging misses it. Read again if that matters, or page a list that grows only at its end. A list that gains a whole page or more at its head between every two fetches is never read to its end; stop iterating (`break`) when you have enough.
 
 ## Types without an operation
 
