@@ -16,6 +16,9 @@ model ErrorBody {
   code: string;
   message: string;
   details: ErrorDetails;
+
+  /** The request parameter the first problem is about, when it names one. */
+  field?: string;
 }
 
 model ErrorDetails {
@@ -25,6 +28,9 @@ model ErrorDetails {
 model ErrorProblem {
   code: string;
   message: string;
+
+  /** The request parameter the problem is about, when it names one. */
+  field?: string;
 }
 
 @error
@@ -88,7 +94,8 @@ public sealed class WidgetWritableValidator : IValidator<WidgetWritable>
 /// <summary>
 /// Answers binding and validation failures with the envelope when the operation declares the
 /// status, else with the status alone: the first problem is the message, every problem goes in
-/// <c>details.problems</c> when there are several.
+/// <c>details.problems</c> when there are several, and a <see cref="ParameterProblem"/> names its parameter as the
+/// <c>field</c>.
 /// </summary>
 public sealed class FixtureErrorWriter : IApiErrorWriter
 {
@@ -99,8 +106,10 @@ public sealed class FixtureErrorWriter : IApiErrorWriter
             return TypedResults.StatusCode(status);
         }
 
-        var entries = problems.Select(p => new FixtureErrorProblem(FixtureErrors.InvalidRequest, p.FormattedMessage)).ToList();
-        var error = new FixtureError(FixtureErrors.InvalidRequest, entries[0].Message, new FixtureErrorDetails { Problems = entries.Count > 1 ? entries : null });
+        var entries = problems
+            .Select(p => new FixtureErrorProblem(FixtureErrors.InvalidRequest, p.FormattedMessage, (p as ParameterProblem)?.Parameter))
+            .ToList();
+        var error = new FixtureError(FixtureErrors.InvalidRequest, entries[0].Message, new FixtureErrorDetails { Problems = entries.Count > 1 ? entries : null }, entries[0].Field);
         return TypedResults.Json(new FixtureErrorEnvelope(error), FixtureErrorJsonContext.Default.FixtureErrorEnvelope, statusCode: status);
     }
 }

@@ -72,6 +72,21 @@ public class PagingTests(FixtureApp fixture)
     }
 
     [Test]
+    [Arguments("?limit=6", "limit")]
+    [Arguments("?offset=-1", "offset")]
+    [Arguments("?offset=-1&limit=9", "offset,limit")]
+    public async Task BadOffsetOrLimit_NamesTheParameter_SoTheWriterCanSetTheField(string query, string fields)
+    {
+        var (_, body) = await Get(query);
+        var error = body.GetProperty("error");
+        var named = error.GetProperty("details").TryGetProperty("problems", out var list)
+            ? list.EnumerateArray().Select(p => p.GetProperty("field").GetString()!)
+            : [error.GetProperty("field").GetString()!];
+
+        await Assert.That(string.Join(",", named)).IsEqualTo(fields);
+    }
+
+    [Test]
     public async Task LimitNotANumber_IsABindingFailure()
     {
         var (status, body) = await Get("?limit=abc");

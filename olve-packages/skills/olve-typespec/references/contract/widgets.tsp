@@ -79,6 +79,9 @@ model ErrorBody {
   code: string;
   message: string;
   details: ErrorDetails;
+
+  /** The request parameter the first problem is about, when it names one. */
+  field?: string;
 }
 
 model ErrorDetails {
@@ -88,6 +91,9 @@ model ErrorDetails {
 model ErrorProblem {
   code: string;
   message: string;
+
+  /** The request parameter the problem is about, when it names one. */
+  field?: string;
 }
 
 @error
