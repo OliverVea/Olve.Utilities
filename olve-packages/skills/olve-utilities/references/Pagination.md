@@ -59,9 +59,12 @@ public sealed record Slice<T>(IReadOnlyList<T> Items, int Offset, int Limit, int
 {
     public bool HasMore { get; }                 // Offset + Limit < TotalCount
     public OffsetPagination? Next { get; }       // request for the next slice, or null at the end
+    public Slice<TResult> Map<TResult>(Func<T, TResult> selector);  // maps the items; keeps Offset, Limit, TotalCount
     public bool TryToPage([NotNullWhen(true)] out Page<T>? page);  // only when Offset % Limit == 0
 }
 ```
+
+`Map` turns a slice of domain records into a slice of contract items without rebuilding it by hand: `records.OrderBy(r => r.At).ThenBy(r => r.Id).Paginate(request).Map(ToContract)`. Page first, then map, so only the page's items are mapped.
 
 JSON (web defaults): `{ "items": [...], "offset": 0, "limit": 20, "totalCount": 57 }`. `HasMore` and `Next` are `[JsonIgnore]`: they follow from the four. This is the wire shape of a TypeSpec `@paged` operation's `Slice<T>` (see the olve-typespec skill).
 

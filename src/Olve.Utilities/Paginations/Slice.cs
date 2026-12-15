@@ -35,6 +35,19 @@ public sealed record Slice<T>(
     public OffsetPagination? Next => HasMore ? new OffsetPagination(Offset + Limit, Limit) : null;
 
     /// <summary>
+    ///     Maps every item with <paramref name="selector" />, keeping <see cref="Offset" />, <see cref="Limit" /> and
+    ///     <see cref="TotalCount" />: e.g. domain records to the contract's items.
+    /// </summary>
+    /// <param name="selector">Maps one item.</param>
+    /// <typeparam name="TResult">The mapped item type.</typeparam>
+    /// <returns>A slice of the mapped items, at the same position in the same list.</returns>
+    public Slice<TResult> Map<TResult>(Func<T, TResult> selector)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+        return new Slice<TResult>([.. Items.Select(selector)], Offset, Limit, TotalCount);
+    }
+
+    /// <summary>
     ///     Converts this slice to the equivalent <see cref="Page{T}" />. This is only possible when
     ///     <see cref="Offset" /> is a multiple of <see cref="Limit" />
     ///     (see <see cref="OffsetPagination.TryToPagination" />).

@@ -97,4 +97,17 @@ public class SliceTests
         await Assert.That(restored.Limit).IsEqualTo(3);
         await Assert.That(restored.TotalCount).IsEqualTo(50);
     }
+
+    [Test]
+    public async Task Map_MapsEveryItem_AndKeepsOffsetLimitAndTotalCount()
+    {
+        var slice = new Slice<int>([1, 2, 3], 6, 3, 40);
+
+        var mapped = slice.Map(i => $"#{i}");
+
+        await Assert.That(mapped.Items).IsEquivalentTo(["#1", "#2", "#3"]);
+        await Assert.That(mapped.Offset).IsEqualTo(6);
+        await Assert.That(mapped.Limit).IsEqualTo(3);
+        await Assert.That(mapped.TotalCount).IsEqualTo(40);
+    }
 }
