@@ -1,3 +1,9 @@
+## v0.65.1 (2026-12-15)
+
+### Fix
+
+- **typespec**: paged offset and limit problems name their parameter (ParameterProblem)
+
 ## v0.65.0 (2026-12-12)
 
 ### Feat
