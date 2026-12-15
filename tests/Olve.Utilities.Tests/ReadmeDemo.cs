@@ -217,4 +217,21 @@ public class ReadmeDemo
         await Assert.That(redTrains.Count).IsEqualTo(1);
         await Assert.That(first.Order).IsEqualTo(1);
     }
+
+    private record UserRecord(string Name, string Email);
+
+    private record UserDto(string Name);
+
+    [Test]
+    public async Task SliceMapExample()
+    {
+        UserRecord[] records = [new("alice", "a@x"), new("bob", "b@x"), new("charlie", "c@x")];
+
+        Slice<UserRecord> page = records.Paginate(new OffsetPagination(Offset: 1, Limit: 1));
+        Slice<UserDto> dtos = page.Map(r => new UserDto(r.Name));
+        // dtos.Items == [UserDto { Name = "bob" }], dtos.Offset == 1, dtos.Limit == 1, dtos.TotalCount == 3
+
+        await Assert.That(dtos.Items).IsEquivalentTo([new UserDto("bob")]);
+        await Assert.That((dtos.Offset, dtos.Limit, dtos.TotalCount)).IsEqualTo((1, 1, 3));
+    }
 }

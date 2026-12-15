@@ -107,6 +107,8 @@ Page<User> page = db.Users.OrderBy(u => u.Name).Paginate(request);  // IQueryabl
 
 Result valid = new OffsetPagination(Offset: 10, Limit: 500).Validate(maxLimit: 100);  // failure
 
+Slice<UserDto> dtos = db.Users.OrderBy(u => u.Name).Paginate(new OffsetPagination(0, 20)).Map(u => new UserDto(u.Name));  // same Offset, Limit, TotalCount
+
 new Pagination(2, 10).ToOffsetPagination();          // Offset 20, Limit 10
 new OffsetPagination(20, 10).TryToPagination(out var p);  // true; false if Offset % Limit != 0
 ```
