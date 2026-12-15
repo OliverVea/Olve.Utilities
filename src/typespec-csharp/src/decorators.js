@@ -57,11 +57,23 @@ function $paged(context, target, options) {
   program.stateMap($lib.stateKeys.paged).set(target, paged);
 }
 
-export const $decorators = { "Olve.CSharp": { id: $id, emitTypes: $emitTypes, paged: $paged } };
+/** `@unpaged(reason)`: a list operation that answers its whole list on purpose; the `paged-lists` rule skips it. */
+function $unpaged(context, target, reason) {
+  context.program.stateMap($lib.stateKeys.unpaged).set(target, { reason, at: context.decoratorTarget });
+}
+
+export const $decorators = {
+  "Olve.CSharp": { id: $id, emitTypes: $emitTypes, paged: $paged, unpaged: $unpaged },
+};
 
 /** The `@paged` options of an operation, with the parameters it added; undefined when not paged. */
 export function getPaged(program, operation) {
   return program.stateMap($lib.stateKeys.paged).get(operation);
+}
+
+/** The reason an operation gave with `@unpaged`; undefined when it has none. */
+export function getUnpaged(program, operation) {
+  return program.stateMap($lib.stateKeys.unpaged).get(operation)?.reason;
 }
 
 /** The item type `T` of an instance of the library's `Slice<T>`; undefined for anything else. */
@@ -117,12 +129,17 @@ export function isUuid(program, type, prop) {
 
 /**
  * `@id` only fits a uuid-format string: `Id<T>` is backed by a `Guid`. A `@paged` operation returns `Slice<T>`
- * (or a union holding it) of items with an `id`, unless it sets `noId`.
+ * (or a union holding it) of items with an `id`, unless it sets `noId`. `@unpaged` gives a reason and isn't on a
+ * `@paged` operation.
  */
 export function $onValidate(program) {
   for (const target of program.stateMap($lib.stateKeys.id).keys()) {
     const ok = target.kind === "Scalar" ? isUuid(program, target) : isUuid(program, nonNull(target.type), target);
     if (!ok) reportDiagnostic(program, { code: "id-not-uuid", target });
+  }
+  for (const [operation, unpaged] of program.stateMap($lib.stateKeys.unpaged)) {
+    if (!unpaged.reason.trim()) reportDiagnostic(program, { code: "unpaged-reason", target: unpaged.at });
+    if (getPaged(program, operation)) reportDiagnostic(program, { code: "paged-and-unpaged", target: unpaged.at });
   }
   for (const [operation, paged] of program.stateMap($lib.stateKeys.paged)) {
     if (!paged.limitsOk) {

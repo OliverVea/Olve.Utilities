@@ -48,6 +48,19 @@ export const $lib = createTypeSpecLibrary({
         default: paramMessage`A @paged operation gets its '${"name"}' parameter from @paged; remove its own.`,
       },
     },
+    "unpaged-reason": {
+      severity: "error",
+      messages: {
+        default:
+          '@unpaged needs a reason: say why the operation answers its whole list (e.g. "at most one per stage").',
+      },
+    },
+    "paged-and-unpaged": {
+      severity: "error",
+      messages: {
+        default: "An operation is @paged or @unpaged, not both.",
+      },
+    },
     "unsupported-operation": {
       severity: "warning",
       messages: {
@@ -60,6 +73,7 @@ export const $lib = createTypeSpecLibrary({
     paged: {
       description: "@paged operations → { defaultLimit, maxLimit, noId, offset, limit } (the added parameters)",
     },
+    unpaged: { description: "@unpaged operations → { reason, at }" },
     emitTypes: { description: "@emitTypes targets: namespaces, models, unions and enums emitted without an operation" },
   },
   emitter: {

@@ -195,6 +195,12 @@ export async function buildExamples(files) {
       "  console.log(widget.id);",
       "}",
       "```",
+      "\n## Lists are paged by default\n",
+      'The `olve` lint ruleset (`linter: extends: ["@olivervea/typespec-csharp/olve"]` in `tspconfig.yaml`) warns on a GET operation whose success body is an array, or a model with a property holding a bare array of models with an `id`, unless it is `@paged` or says why not with `@unpaged("<reason>")` (`paged-lists`). An empty reason, or `@paged` with `@unpaged`, is an error.\n',
+      "```tsp",
+      '@unpaged("At most one per pipeline stage.")',
+      '@get @route("stages") op stages(): Stage[];',
+      "```",
     ].join("\n"),
 
     "validation-and-errors.md": [
