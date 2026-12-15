@@ -2,7 +2,7 @@
   "name": "@olivervea/typespec-csharp",
   "version": "0.0.0",
   "type": "module",
-  "description": "TypeSpec emitter: an HTTP contract → its C# minimal-API surface (records, response unions, handler interfaces, route mapping, validators, JSON source-gen context) on the Olve.TypeSpec runtime.",
+  "description": "TypeSpec emitter: an HTTP contract → its C# minimal-API surface (records, response unions, handler interfaces, route mapping, validators, JSON source-gen context) on the Olve.TypeSpec runtime; and pageAll, which reads a @paged list page after page for TypeScript clients.",
   "license": "MIT",
   "author": "Oliver Vea",
   "repository": {
@@ -19,6 +19,10 @@
     ".": {
       "typespec": "./lib/main.tsp",
       "default": "./src/index.js"
+    },
+    "./paging": {
+      "types": "./src/paging.d.ts",
+      "default": "./src/paging.js"
     }
   },
   "files": [
@@ -30,10 +34,11 @@
     "access": "public"
   },
   "scripts": {
-    "check": "npm run lint && npm run format:check && npm test",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm test",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "typecheck": "tsc -p test/tsconfig.json",
     "test": "node --test \"test/*.test.js\"",
     "test:update": "UPDATE_SNAPSHOTS=1 node --test \"test/*.test.js\""
   },
@@ -41,6 +46,7 @@
     "@typespec/compiler": "^1.16.0",
     "@typespec/events": "^0.86.0",
     "@typespec/http": "^1.16.0",
+    "@typespec/openapi": "^1.16.0",
     "@typespec/streams": "^0.86.0"
   },
   "devDependencies": {
@@ -54,6 +60,7 @@
     "@typespec/streams": "0.86.0",
     "eslint": "9.39.1",
     "globals": "16.5.0",
-    "prettier": "3.6.2"
+    "prettier": "3.6.2",
+    "typescript": "5.9.3"
   }
 }

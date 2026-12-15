@@ -139,7 +139,7 @@ export async function buildExamples(files) {
     "enums-and-parameters.md": [
       header(
         "Enums and parameters",
-        "String enums serialize by wire value and bind from the query by wire value (`?color=red`), numeric enums by number. Parameters bind from path, query and header; a `@query(#{ explode: false })` string list binds from one comma-separated value.",
+        "String enums serialize by wire value and bind from the query by wire value (`?color=red`), numeric enums by number. Parameters bind from path, query and header; a `@query(#{ explode: false })` string list binds from one comma-separated value. A string-enum value outside the contract is a 400 through the app's `IApiErrorWriter`, as an Olve.TypeSpec `ParameterProblem` naming the parameter (`'color' must be one of red, green, but was 'blue'.`).",
       ),
       "## Contract\n",
       tsp("enums"),
@@ -175,7 +175,7 @@ export async function buildExamples(files) {
     "paging.md": [
       header(
         "Paging",
-        "`@paged` (from `import \"@olivervea/typespec-csharp\"`, `using Olve.CSharp;`) pages a list operation by offset and limit. It adds the optional query parameters `offset` (default 0) and `limit` (default `defaultLimit`, at most `maxLimit`; library defaults 20 and 500), and the operation returns `Slice<T>` (or a union holding it), whose items have an `id` unless it sets `noId: true`. On the wire a slice is `{ items, offset, limit, totalCount }`; OpenAPI names it `<T>Slice`. The request carries an `OffsetPagination Pagination`, already checked: a negative offset or a limit outside 1..maxLimit is a 400 from the app's `IApiErrorWriter` that names the allowed range (each problem an Olve.TypeSpec `ParameterProblem` whose `Parameter`, `offset` or `limit`, the writer can give as the field), and the handler doesn't run. `Slice<T>` is Olve.Utilities' own, so the handler orders its items and calls `.Paginate(request.Pagination)` (an `IQueryable` is paged by its provider); the slice converts implicitly to `Ok`. **Order by a field that never changes and break ties by id**, or pages skip and repeat items as the list changes. The app references Olve.Utilities.",
+        "`@paged` (from `import \"@olivervea/typespec-csharp\"`, `using Olve.CSharp;`) pages a list operation by offset and limit. It adds the optional query parameters `offset` (default 0) and `limit` (default `defaultLimit`, at most `maxLimit`; library defaults 20 and 500), and the operation returns `Slice<T>` (or a union holding it), whose items have an `id` unless it sets `noId: true`. On the wire a slice is `{ items, offset, limit, totalCount }`; OpenAPI names it `<T>Slice` and marks the operation `x-olve-paged: { defaultLimit, maxLimit }`. The generated endpoint binds `offset` and `limit` itself, and the request carries an `OffsetPagination Pagination`, already checked: a negative offset, a limit outside 1..maxLimit, or a value that isn't one whole number (`abc`, `1.5`, an overflow, the parameter given twice) is a 400 from the app's `IApiErrorWriter` that names the allowed range (each problem an Olve.TypeSpec `ParameterProblem` whose `Parameter`, `offset` or `limit`, the writer can give as the field), the same under Native AOT, and the handler doesn't run. The limits are on the operation (`FixtureOperations.WidgetPagesList.Paging`, a `PagingOptions(DefaultLimit, MaxLimit)`) for an app that needs them. `Slice<T>` is Olve.Utilities' own, so the handler orders its items and calls `.Paginate(request.Pagination)` (an `IQueryable` is paged by its provider), then `.Map(...)` to turn domain records into contract items; the slice converts implicitly to `Ok`. **Order by a field that never changes and break ties by id**, or pages skip and repeat items as the list changes. The app references Olve.Utilities.",
       ),
       "## Contract\n",
       tsp("paging"),
@@ -185,6 +185,16 @@ export async function buildExamples(files) {
       cs(endpoint(api, "WidgetPagesList")),
       "\n## Hand-written handler\n",
       cs(region(handlers, "paging")),
+      "\n## Reading every page from TypeScript\n",
+      "`pageAll` (`@olivervea/typespec-csharp/paging`, typed) reads a paged list page after page, for a Hey API client or any other: an async iterator from offset 0 until a page is empty or the offset reaches `totalCount`, dropping an item whose `id` it has already yielded (items shift between pages when the list changes while it is read). `fetchPage` answers the slice or a Hey API result `{ data, error }` (an `error` is thrown); options `limit` (page size) and `key` (identity for `noId` items).\n",
+      "```ts",
+      'import { pageAll } from "@olivervea/typespec-csharp/paging";',
+      'import { widgetPagesList } from "./client/sdk.gen"; // Hey API',
+      "",
+      'for await (const widget of pageAll((page) => widgetPagesList({ query: { ...page, color: "red" } }))) {',
+      "  console.log(widget.id);",
+      "}",
+      "```",
     ].join("\n"),
 
     "validation-and-errors.md": [

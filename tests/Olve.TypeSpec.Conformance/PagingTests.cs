@@ -5,7 +5,8 @@ namespace Olve.TypeSpec.Conformance;
 /// <summary>
 /// A <c>@paged</c> operation (<c>WidgetPages_list</c>): the response is Olve.Utilities' <c>Slice&lt;T&gt;</c> on the
 /// wire as exactly <c>{ items, offset, limit, totalCount }</c>, a missing limit is the operation's default, and a
-/// bad offset or limit is a 400 from the app's error writer that names the allowed range.
+/// bad offset or limit (out of range, not a whole number, or repeated) is a 400 from the app's error writer that names
+/// the parameter and the allowed range. The same checks run under Native AOT in <c>Olve.TypeSpec.AotSmoke</c>.
 /// </summary>
 [ClassDataSource<FixtureApp>(Shared = SharedType.PerAssembly)]
 public class PagingTests(FixtureApp fixture)
@@ -87,11 +88,62 @@ public class PagingTests(FixtureApp fixture)
     }
 
     [Test]
-    public async Task LimitNotANumber_IsABindingFailure()
+    [Arguments("?limit=abc", "limit", "'limit' must be between 1 and 5, but was 'abc'.")]
+    [Arguments("?limit=1.5", "limit", "'limit' must be between 1 and 5, but was '1.5'.")]
+    [Arguments("?limit=0x10", "limit", "'limit' must be between 1 and 5, but was '0x10'.")]
+    [Arguments("?limit=99999999999", "limit", "'limit' must be between 1 and 5, but was '99999999999'.")]
+    [Arguments("?limit=1&limit=2", "limit", "'limit' must be between 1 and 5, but was '1,2'.")]
+    [Arguments("?offset=abc", "offset", "'offset' must be at least 0, but was 'abc'.")]
+    [Arguments("?offset=1&offset=2", "offset", "'offset' must be at least 0, but was '1,2'.")]
+    public async Task OffsetOrLimitNotOneWholeNumber_IsA400NamingTheParameterAndTheAllowedRange(string query, string field, string message)
     {
-        var (status, body) = await Get("?limit=abc");
+        var (status, body) = await Get(query);
+        var error = body.GetProperty("error");
 
         await Assert.That(status).IsEqualTo(400);
-        await Assert.That(body.GetProperty("error").GetProperty("code").GetString()).IsEqualTo(FixtureErrors.InvalidRequest);
+        await Assert.That(error.GetProperty("code").GetString()).IsEqualTo(FixtureErrors.InvalidRequest);
+        await Assert.That(error.GetProperty("field").GetString()).IsEqualTo(field);
+        await Assert.That(error.GetProperty("message").GetString()).IsEqualTo(message);
+    }
+
+    [Test]
+    [Arguments("?limit=&offset=", 0, 2)]
+    [Arguments("?limit=%203%20", 0, 3)]
+    [Arguments("?offset=%2B1", 1, 2)]
+    public async Task EmptyOrSpacedValues_AreTheDefaultsOrTheNumber(string query, int offset, int limit)
+    {
+        var (status, slice) = await Get(query);
+
+        await Assert.That(status).IsEqualTo(200);
+        await Assert.That(slice.GetProperty("offset").GetInt32()).IsEqualTo(offset);
+        await Assert.That(slice.GetProperty("limit").GetInt32()).IsEqualTo(limit);
+    }
+
+    [Test]
+    public async Task AStringEnumParameterOutsideTheContract_IsA400NamingTheParameterAndItsValues()
+    {
+        var (status, body) = await Get("?color=blue");
+        var error = body.GetProperty("error");
+
+        await Assert.That(status).IsEqualTo(400);
+        await Assert.That(error.GetProperty("field").GetString()).IsEqualTo("color");
+        await Assert.That(error.GetProperty("message").GetString()).IsEqualTo("'color' must be one of red, green, but was 'blue'.");
+    }
+
+    [Test]
+    public async Task TheOperationCarriesItsPagingOptions_ForTheApp()
+    {
+        await Assert.That(FixtureOperations.WidgetPagesList.Paging).IsEqualTo(new PagingOptions(DefaultLimit: 2, MaxLimit: 5));
+        await Assert.That(FixtureOperations.WidgetsList.Paging).IsNull();
+    }
+
+    [Test]
+    public async Task OpenApi_MarksThePagedOperation_WithItsLimits()
+    {
+        var paths = OpenApiContract.Document["paths"]!;
+
+        await Assert.That(paths["/api/widget-pages"]!["get"]!["x-olve-paged"]!.ToJsonString())
+            .IsEqualTo("""{"defaultLimit":2,"maxLimit":5}""");
+        await Assert.That(paths["/api/widgets"]!["get"]!.AsObject().ContainsKey("x-olve-paged")).IsFalse();
     }
 }
