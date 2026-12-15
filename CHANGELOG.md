@@ -1,3 +1,9 @@
+## v0.67.0 (2026-12-15)
+
+### Feat
+
+- **typespec-csharp**: paged-lists lint rule in the olve ruleset, and @unpaged
+
 ## v0.66.0 (2026-12-15)
 
 ### Feat
