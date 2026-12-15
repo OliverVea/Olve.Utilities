@@ -82,7 +82,7 @@ union Shape {
 ```
 
 ```ts
-// ../typespec-csharp/test/fixtures/widgets.tsp#L139-L150
+// ../typespec-csharp/test/fixtures/widgets.tsp#L145-L156
 
 /** The area of a shape. */
 model Area {
@@ -212,7 +212,7 @@ The generator's checks are build errors: two handlers for one operation (OTSP001
 A contract opts into Olve.Utilities' `Id<T>` with the emitter's `@id` decorator (`import "@olivervea/typespec-csharp"`, `using Olve.CSharp;`). Untagged uuids stay `Guid`. `Id<T>` binds from the path and query (`IParsable`) and is written as a plain uuid string:
 
 ```ts
-// ../typespec-csharp/test/fixtures/widgets.tsp#L162-L172
+// ../typespec-csharp/test/fixtures/widgets.tsp#L168-L178
 
 /** A uuid on the wire. */
 @format("uuid")
@@ -234,7 +234,7 @@ The service references Olve.Utilities. See the emitter's README for the details.
 A list operation opts into offset paging with the emitter's `@paged` decorator, returning the emitter's `Slice<T>`. It gets the optional query parameters `offset` (default 0) and `limit` (default `defaultLimit`, at most `maxLimit`; 20 and 500 when not given):
 
 ```ts
-// ../typespec-csharp/test/fixtures/widgets.tsp#L191-L197
+// ../typespec-csharp/test/fixtures/widgets.tsp#L197-L203
 
 @route("/widget-pages")
 interface WidgetPages {
@@ -271,7 +271,7 @@ Order by a field that never changes and break ties by id: over any other order, 
 An operation returning `SSEStream<Events>` of an `@events` union (every variant a JSON model whose `type` literal is its event name) gets a response union whose `Ok` carries `IAsyncEnumerable<ServerSentEvent<Events>>`:
 
 ```ts
-// ../typespec-csharp/test/fixtures/widgets.tsp#L226-L241
+// ../typespec-csharp/test/fixtures/widgets.tsp#L232-L247
 
 /** The widget event stream. */
 @TypeSpec.Events.events
