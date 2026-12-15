@@ -16,7 +16,8 @@ public sealed record FixtureErrorEnvelope([property: JsonPropertyName("error")] 
 public sealed record FixtureError(
     [property: JsonPropertyName("code")] string Code,
     [property: JsonPropertyName("message")] string Message,
-    [property: JsonPropertyName("details")] FixtureErrorDetails Details)
+    [property: JsonPropertyName("details")] FixtureErrorDetails Details,
+    [property: JsonPropertyName("field"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Field = null)
 {
     public static FixtureError Create(string code, string message) => new(code, message, new FixtureErrorDetails());
 }
@@ -30,7 +31,8 @@ public sealed record FixtureErrorDetails
 
 public sealed record FixtureErrorProblem(
     [property: JsonPropertyName("code")] string Code,
-    [property: JsonPropertyName("message")] string Message);
+    [property: JsonPropertyName("message")] string Message,
+    [property: JsonPropertyName("field"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Field = null);
 
 [JsonSerializable(typeof(FixtureErrorEnvelope))]
 internal sealed partial class FixtureErrorJsonContext : JsonSerializerContext;
@@ -44,7 +46,8 @@ public static class FixtureErrors
 /// <summary>
 /// Answers binding and validation failures with the envelope when the operation declares the
 /// status, else with the status alone: the first problem is the message, every problem goes in
-/// <c>details.problems</c> when there are several.
+/// <c>details.problems</c> when there are several, and a <see cref="ParameterProblem"/> names its parameter as the
+/// <c>field</c>.
 /// </summary>
 public sealed class FixtureErrorWriter : IApiErrorWriter
 {
@@ -55,8 +58,10 @@ public sealed class FixtureErrorWriter : IApiErrorWriter
             return TypedResults.StatusCode(status);
         }
 
-        var entries = problems.Select(p => new FixtureErrorProblem(FixtureErrors.InvalidRequest, p.FormattedMessage)).ToList();
-        var error = new FixtureError(FixtureErrors.InvalidRequest, entries[0].Message, new FixtureErrorDetails { Problems = entries.Count > 1 ? entries : null });
+        var entries = problems
+            .Select(p => new FixtureErrorProblem(FixtureErrors.InvalidRequest, p.FormattedMessage, (p as ParameterProblem)?.Parameter))
+            .ToList();
+        var error = new FixtureError(FixtureErrors.InvalidRequest, entries[0].Message, new FixtureErrorDetails { Problems = entries.Count > 1 ? entries : null }, entries[0].Field);
         return TypedResults.Json(new FixtureErrorEnvelope(error), FixtureErrorJsonContext.Default.FixtureErrorEnvelope, statusCode: status);
     }
 }

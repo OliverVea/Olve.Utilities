@@ -45,6 +45,7 @@ The install and the compile then run in `Root`, and every `.tsp` under it is an 
 | `IApiErrorWriter` | The app's answer to binding and validation failures, in its own error body. One registration per app. |
 | `RequestValidation` | Runs the generated request-body validator before the handler. |
 | `OffsetPaging` | Checks a `@paged` operation's `offset` and `limit` before the handler; a bad value is the error writer's 400, naming the allowed range. |
+| `ParameterProblem` | A problem with one request parameter (`Parameter`, its wire name), such as a paged `offset` or `limit` out of range; an error writer reads it to name the field. |
 | `BindingFailureMiddleware` | Answers `BadHttpRequestException` (malformed JSON, `limit=abc`, a missing parameter) through the error writer, and a bare 400 the endpoint set without a body (how the request delegate generator reports a bad optional parameter). |
 | `JsonResponse<T>` | A response variant's JSON body with its status, serialized through the app's `JsonOptions` (no reflection, so it suits Native AOT). |
 | `TextResponse`, `StreamResponse` | A `text/*` body written as is; a binary body copied from a `Stream` as it is read, then disposed. |
@@ -158,12 +159,13 @@ internal sealed class ShapeArea : IShapesAreaHandler
 The error writer decides the body of a binding or validation failure. This one answers its envelope when the operation declares the status and the bare status otherwise:
 
 ```cs
-// ../../tests/Olve.TypeSpec.Conformance/FixtureErrors.cs#L44-L62
+// ../../tests/Olve.TypeSpec.Conformance/FixtureErrors.cs#L46-L67
 
 /// <summary>
 /// Answers binding and validation failures with the envelope when the operation declares the
 /// status, else with the status alone: the first problem is the message, every problem goes in
-/// <c>details.problems</c> when there are several.
+/// <c>details.problems</c> when there are several, and a <see cref="ParameterProblem"/> names its parameter as the
+/// <c>field</c>.
 /// </summary>
 public sealed class FixtureErrorWriter : IApiErrorWriter
 {
@@ -174,8 +176,10 @@ public sealed class FixtureErrorWriter : IApiErrorWriter
             return TypedResults.StatusCode(status);
         }
 
-        var entries = problems.Select(p => new FixtureErrorProblem(FixtureErrors.InvalidRequest, p.FormattedMessage)).ToList();
-        var error = new FixtureError(FixtureErrors.InvalidRequest, entries[0].Message, new FixtureErrorDetails { Problems = entries.Count > 1 ? entries : null });
+        var entries = problems
+            .Select(p => new FixtureErrorProblem(FixtureErrors.InvalidRequest, p.FormattedMessage, (p as ParameterProblem)?.Parameter))
+            .ToList();
+        var error = new FixtureError(FixtureErrors.InvalidRequest, entries[0].Message, new FixtureErrorDetails { Problems = entries.Count > 1 ? entries : null }, entries[0].Field);
         return TypedResults.Json(new FixtureErrorEnvelope(error), FixtureErrorJsonContext.Default.FixtureErrorEnvelope, statusCode: status);
     }
 }
@@ -241,7 +245,7 @@ interface WidgetPages {
 }
 ```
 
-The request carries an `OffsetPagination Pagination`, already checked: a negative offset or a limit outside 1..maxLimit is a 400 from the `IApiErrorWriter` naming the allowed range (`'limit' must be between 1 and 5, but was 6.`), and the handler doesn't run. `Slice<T>` is Olve.Utilities' own, so the handler orders its items and pages them with `Paginate`; the slice converts implicitly to `Ok` and is written as `{ items, offset, limit, totalCount }`:
+The request carries an `OffsetPagination Pagination`, already checked: a negative offset or a limit outside 1..maxLimit is a 400 from the `IApiErrorWriter` naming the allowed range (`'limit' must be between 1 and 5, but was 6.`), and the handler doesn't run. Each problem is a `ParameterProblem` whose `Parameter` is `offset` or `limit`, so the writer can name the field. `Slice<T>` is Olve.Utilities' own, so the handler orders its items and pages them with `Paginate`; the slice converts implicitly to `Ok` and is written as `{ items, offset, limit, totalCount }`:
 
 ```cs
 // ../../tests/Olve.TypeSpec.Conformance/FixtureHandlers.cs#L223-L234
