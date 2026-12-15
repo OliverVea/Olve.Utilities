@@ -107,3 +107,19 @@ extern dec paged(
     noId?: boolean;
   }
 );
+
+/**
+ * Says why a list operation answers its whole list instead of paging it, such as a list bounded by design ("at most
+ * one per stage") or one a client always needs whole. The `paged-lists` lint rule (in the `olve` ruleset) asks every
+ * GET operation that returns a list to be `@paged` or `@unpaged`. The reason can't be empty, and an operation is not
+ * both.
+ *
+ * @param reason Why the list isn't paged.
+ *
+ * @example
+ * ```typespec
+ * @unpaged("At most one per pipeline stage.")
+ * @get @route("stages") stages(): Stage[];
+ * ```
+ */
+extern dec unpaged(target: Operation, reason: valueof string);

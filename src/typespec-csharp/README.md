@@ -51,7 +51,7 @@ Generated files belong in a gitignored folder the service's project compiles; `O
 - **Catch-all paths.** `@route("{+path}")` as the last segment maps to `{**path}`. OpenAPI can't express reserved expansion (suppress `@typespec/openapi3/path-reserved-expansion`), so generated clients send `a%2Fb`; the binding accepts it as `a/b` and refuses a `.` or `..` segment (a binding failure).
 - **Raw request bodies.** A `bytes` body with a non-JSON content type (`@header contentType: "*/*"` for any) is the request stream, unread, so a webhook signature over the exact bytes verifies. The handler reads it with its own size limit.
 - **Typed ids (opt-in).** A uuid is `Guid` unless tagged. `@id(Model)` on a uuid-format string scalar makes every property and path/query parameter of that scalar Olve.Utilities' `Id<T>` (nullable and arrays included); `T` is the model's generated record, or the C# type given as the second argument. See [Typed ids](#typed-ids).
-- **Paging.** `@paged` on a list operation adds the optional `offset` and `limit` query parameters; it returns `Slice<T>`, which is Olve.Utilities' `Slice<T>` in C# and `{ items, offset, limit, totalCount }` on the wire. The request carries a checked `OffsetPagination`. See [Paging](#paging).
+- **Paging.** `@paged` on a list operation adds the optional `offset` and `limit` query parameters; it returns `Slice<T>`, which is Olve.Utilities' `Slice<T>` in C# and `{ items, offset, limit, totalCount }` on the wire. The request carries a checked `OffsetPagination`. The `olve` lint ruleset asks every GET list to be `@paged` or `@unpaged("<reason>")`. See [Paging](#paging).
 - **Validation.** Constraints on a request body become a validator that runs before the handler; failures and binding failures are answered by the app's `IApiErrorWriter`, in the contract's terms (the matched operation's declared statuses are at hand).
 - **Types no operation reaches (opt-in).** `@emitTypes` on a namespace emits every model, enum and named union declared in it, on a model, union or enum just that one: the messages of a WebSocket or a queue, a file format. A contract of types alone gets no `…Api.g.cs`. See [Types without an operation](#types-without-an-operation).
 
@@ -103,6 +103,34 @@ op list(@query status?: RunStatus): Slice<Run> | BadRequest;
 - OpenAPI marks the operation `x-olve-paged: { defaultLimit, maxLimit }` (this needs `@typespec/openapi`, which `@typespec/openapi3` brings).
 - **Order by a field that never changes, and break ties by id.** Over any other order, items move between pages as the list changes, and pages skip or repeat them. The emitter can't check this.
 - The options are an object, so later ones (such as a cursor mode) add to it without breaking contracts.
+
+### Lists are paged by default: the `olve` ruleset
+
+The `paged-lists` lint rule makes `@paged` the default. Turn on the `olve` ruleset in `tspconfig.yaml`:
+
+```yaml
+linter:
+  extends:
+    - "@olivervea/typespec-csharp/olve"
+```
+
+Then a GET operation whose success body is an array, or a model with a property holding a bare array of resources (models with an `id`, such as `runs: Run[]`), is a warning unless it is `@paged` or says why not with `@unpaged`:
+
+```
+warning @olivervea/typespec-csharp/paged-lists: GET operation 'Runs.list' returns a list (Run[]) without paging. Mark it @paged and return Slice<Run>, or say why it isn't paged with @unpaged("<reason>").
+```
+
+```tsp
+@unpaged("At most one per pipeline stage.")
+@get
+@route("stages")
+op stages(): Stage[];
+```
+
+- Arrays of values without an `id` inside a model (`tags: string[]`, `labels: Label[]`) don't count; a top-level array of anything does. Error responses, non-GET operations and `Slice<T>` don't count.
+- `@unpaged` needs a non-empty reason (`unpaged-reason`), and an operation isn't both `@paged` and `@unpaged` (`paged-and-unpaged`); both are errors.
+- Operation templates are checked where they're used: `op runs is listOf<Run>` and `interface Runs extends Crud<Run>` are linted, `listOf<T>` itself is not.
+- Turn on only the rule with `linter: { enable: { "@olivervea/typespec-csharp/paged-lists": true } }`. A service with existing bare lists sees warnings; turning one into a `Slice` changes its response shape, so do that when the endpoint is next touched (`tsp compile --warn-as-error` makes them fail a build).
 
 ### Reading every page from TypeScript: `pageAll`
 

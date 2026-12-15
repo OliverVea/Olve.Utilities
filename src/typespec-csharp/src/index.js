@@ -22,6 +22,7 @@ import { renderApi, renderJsonContext, renderModels } from "./render.js";
 
 export { $lib } from "./lib.js";
 export { $decorators, $onValidate } from "./decorators.js";
+export { $linter } from "./linter.js";
 
 export async function $onEmit(context) {
   const { program, options } = context;
