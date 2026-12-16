@@ -19,6 +19,8 @@ env:
     src/Olve.TinyEXR/Olve.TinyEXR.csproj
     src/Olve.TypeSpec/Olve.TypeSpec.csproj
     src/Olve.Fuzzy/Olve.Fuzzy.csproj
+    src/Olve.Logging/Olve.Logging.csproj
+    src/Olve.OpenRaster/Olve.OpenRaster.csproj
 
 jobs:
   test-ubuntu:
@@ -102,6 +104,19 @@ jobs:
       - run: dotnet publish tests/Olve.TypeSpec.AotSmoke -c Release -r linux-x64 -o artifacts/aot-smoke/publish
       - run: artifacts/aot-smoke/publish/Olve.TypeSpec.AotSmoke
 
+  build-docs:
+    name: Build DocFX site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - run: dotnet restore
+      - run: dotnet tool restore
+      - run: dotnet docfx docs/docfx.json
+
   verify-docs:
     name: Verify code snippets
     runs-on: ubuntu-latest
@@ -128,6 +143,8 @@ jobs:
           - id: Olve.TinyEXR
           - id: Olve.TypeSpec
           - id: Olve.Fuzzy
+          - id: Olve.Logging
+          - id: Olve.OpenRaster
     steps:
       - uses: actions/checkout@v6
       - name: Dry run publish ${{ matrix.id }} to NuGet
