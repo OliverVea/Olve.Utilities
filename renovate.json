@@ -1,0 +1,56 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Self-hosted Renovate (olve-renovate) opens dependency updates on its nightly run and merges each itself (rebase) once the PR's checks pass and the release is 3 days old. Runtime-dependency bumps keep Renovate's fix(deps) title, so commitizen releases them.",
+  "extends": ["config:recommended"],
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "automerge": true,
+  "platformAutomerge": false,
+  "automergeType": "pr",
+  "automergeStrategy": "rebase",
+  "ignorePaths": ["**/node_modules/**", "**/bower_components/**"],
+  "enabledManagers": ["nuget", "npm", "bun", "github-actions", "custom.regex"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The .NET SDK the workflows install (env DOTNET_VERSION).",
+      "managerFilePatterns": ["/(^|/)\\.github/workflows/.+\\.ya?ml$/"],
+      "matchStrings": ["DOTNET_VERSION:\\s*['\"]?(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)['\"]?"],
+      "depNameTemplate": "dotnet-sdk",
+      "datasourceTemplate": "dotnet-version"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "One PR for all minor and patch bumps except npm runtime dependencies (they keep their own fix(deps) PR, so each one releases); majors get their own.",
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchDepTypes": ["!dependencies"],
+      "groupName": "all non-major dependencies",
+      "groupSlug": "all-minor-patch"
+    },
+    {
+      "description": "Moves together: the @typespec/* packages the emitter builds and tests against.",
+      "matchPackageNames": ["@typespec/**"],
+      "groupName": "TypeSpec",
+      "groupSlug": "typespec"
+    },
+    {
+      "description": "Moves together: the GitHub Actions the workflows use.",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "groupSlug": "github-actions"
+    },
+    {
+      "description": "Moves together: the Bun the workflow installs and @types/bun.",
+      "matchDepNames": ["bun", "@types/bun"],
+      "groupName": "bun",
+      "groupSlug": "bun"
+    },
+    {
+      "description": "prettier gets its own PR: a new version reformats code, so format:check fails until a formatting commit is added, and it would hold up the group.",
+      "matchPackageNames": ["prettier"],
+      "groupName": "prettier",
+      "groupSlug": "prettier"
+    }
+  ]
+}
