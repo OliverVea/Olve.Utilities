@@ -15,7 +15,7 @@ namespace Olve.TypeSpec;
 /// A bare 400 that the endpoint set without writing anything is answered the same way: the request
 /// delegate generator (on under Native AOT) answers a failed parse of an optional parameter that
 /// way instead of throwing. A <see cref="ParameterBindingException"/> (the generated code's own binding: string-enum
-/// parameters) reaches the writer as its <see cref="ParameterProblem"/>, so the writer can say which parameter is
+/// parameters) reaches the writer as its problem, tagged <c>parameter:&lt;name&gt;</c>, so the writer can say which parameter is
 /// wrong and refine the answer per parameter; the framework's own failures carry no parameter name.
 /// </summary>
 public static class BindingFailureMiddleware
