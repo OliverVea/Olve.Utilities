@@ -1,3 +1,15 @@
+## v0.69.0 (2026-12-16)
+
+### BREAKING CHANGE
+
+- ParameterProblem is removed; @paged and string-enum binding problems carry the tag parameter:<wire name>, and ParameterBindingException.Problem is a ResultProblem
+- @paged no longer writes the x-olve-paged OpenAPI extension, and @typespec/openapi is no longer a peer dependency
+
+### Feat
+
+- **typespec**: parameter problems are ResultProblems tagged parameter:<name>
+- **typespec**: @paged no longer marks x-olve-paged in OpenAPI
+
 ## v0.68.0 (2026-12-16)
 
 ### Feat
