@@ -1,0 +1,46 @@
+{
+  "name": "@olivervea/olve-session",
+  "version": "0.0.0",
+  "type": "module",
+  "description": "olve - the shared sign-in of the Olve CLIs: the ~/.olve session the CLIs read, their central-Dex sign-in and update helpers, and the olve command itself. TypeScript source for Bun.",
+  "license": "MIT",
+  "author": "Oliver Vea",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OliverVea/Olve.Utilities.git",
+    "directory": "src/olve-session"
+  },
+  "engines": {
+    "bun": ">=1.2"
+  },
+  "exports": {
+    "./session": "./src/session/index.ts",
+    "./signin": "./src/signin.ts",
+    "./update": "./src/update/index.ts",
+    "./cli": "./src/cli.ts",
+    "./main": "./src/main.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "bun test",
+    "format": "prettier --write src test",
+    "format:check": "prettier --check src test",
+    "build": "bun build src/main.ts --compile --minify --outfile dist/olve"
+  },
+  "dependencies": {
+    "qrcode": "1.5.4"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.2",
+    "@types/qrcode": "1.5.6",
+    "prettier": "3.6.2",
+    "typescript": "5.9.3"
+  }
+}

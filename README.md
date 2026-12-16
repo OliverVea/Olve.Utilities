@@ -23,6 +23,7 @@ Full API documentation: [olivervea.github.io/Olve.Utilities](https://olivervea.g
 | [Olve.TinyEXR](src/Olve.TinyEXR) | [![NuGet](https://img.shields.io/nuget/v/Olve.TinyEXR?logo=nuget)](https://www.nuget.org/packages/Olve.TinyEXR) | P/Invoke bindings for the tinyexr OpenEXR library. |
 | [Olve.Fuzzy](src/Olve.Fuzzy) | [![NuGet](https://img.shields.io/nuget/v/Olve.Fuzzy?logo=nuget)](https://www.nuget.org/packages/Olve.Fuzzy) | Fuzzy logic with a fluent rule syntax (formerly FluentFuzzy). |
 | [Olve.TypeSpec](src/Olve.TypeSpec) | [![NuGet](https://img.shields.io/nuget/v/Olve.TypeSpec?logo=nuget)](https://www.nuget.org/packages/Olve.TypeSpec) | Runtime for [@olivervea/typespec-csharp](src/typespec-csharp), the TypeSpec emitter for spec-first minimal APIs. |
+| [@olivervea/olve-session](src/olve-session) | [![npm](https://img.shields.io/npm/v/@olivervea/olve-session?logo=npm)](https://www.npmjs.com/package/@olivervea/olve-session) | `olve`, the shared sign-in of the Olve CLIs (`pl`, `vr`, `wkvm`): the `~/.olve` session, central-Dex sign-in and update helpers, for Bun. |
 
 ### Deprecated
 

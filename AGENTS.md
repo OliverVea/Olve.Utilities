@@ -10,6 +10,7 @@
 - `Olve.Validation.SourceGeneration` is documented via DocFX to cover the generator.
 - `Olve.Validation.SourceGeneration` includes `Olve.Validation.SourceGenerators` as a transitive analyzer so consumers get the generator automatically.
 - Run `dotnet docfx metadata docs/docfx.json` when source projects change to keep YAML up to date.
+- `src/olve-session/` is the npm package `@olivervea/olve-session` (Bun, TypeScript source): `olve`, the shared sign-in of the Olve CLIs. CI runs its prettier, tsc and `bun test`; `push_main.yml` publishes it with the repo version, like `@olivervea/typespec-csharp`.
 - Keep this file updated as packages or build tooling change.
 - Version bump commits on `main` are automatically pushed to `develop` via the workflow.
 - To run tests: `dotnet test --verbosity normal --logger "console;verbosity=minimal"`
