@@ -136,14 +136,4 @@ public class PagingTests(FixtureApp fixture)
         await Assert.That(FixtureOperations.WidgetPagesList.Paging).IsEqualTo(new PagingOptions(DefaultLimit: 2, MaxLimit: 5));
         await Assert.That(FixtureOperations.WidgetsList.Paging).IsNull();
     }
-
-    [Test]
-    public async Task OpenApi_MarksThePagedOperation_WithItsLimits()
-    {
-        var paths = OpenApiContract.Document["paths"]!;
-
-        await Assert.That(paths["/api/widget-pages"]!["get"]!["x-olve-paged"]!.ToJsonString())
-            .IsEqualTo("""{"defaultLimit":2,"maxLimit":5}""");
-        await Assert.That(paths["/api/widgets"]!["get"]!.AsObject().ContainsKey("x-olve-paged")).IsFalse();
-    }
 }

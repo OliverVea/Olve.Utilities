@@ -1,7 +1,6 @@
 // The decorators of lib/main.tsp (namespace Olve.CSharp) and their validation.
 
 import { $doc, $maxValue, getFormat, isNullType, isTemplateInstance, Numeric } from "@typespec/compiler";
-import { setExtension } from "@typespec/openapi";
 import { $lib, reportDiagnostic } from "./lib.js";
 
 /** `@id(of, csharp?)`: stores the tag; `$onValidate` checks it once every decorator has run. */
@@ -19,8 +18,7 @@ export const PAGED_DEFAULTS = Object.freeze({ defaultLimit: 20, maxLimit: 500 })
 
 /**
  * `@paged(options?)`: adds the optional `offset` and `limit` query parameters (copies of `PagedQuery`'s, `limit`
- * bounded by `maxLimit` so OpenAPI shows the range), marks the operation `x-olve-paged: { defaultLimit, maxLimit }` in
- * OpenAPI and stores the options. `$onValidate` reports what is wrong,
+ * bounded by `maxLimit` so OpenAPI shows the range) and stores the options. `$onValidate` reports what is wrong,
  * all of it at once (a diagnostic here would stop the compiler before validation). `options` is an object so
  * further options (a later `mode`) stay additive.
  */
@@ -51,8 +49,6 @@ function $paged(context, target, options) {
     target.parameters.properties.set(prop.name, copy);
     added[prop.name] = copy;
   }
-  // OpenAPI marks the operation, so clients know it pages and its limits (pageAll, generated clients).
-  if (limitsOk) setExtension(program, target, "x-olve-paged", { defaultLimit, maxLimit });
   const paged = { defaultLimit, maxLimit, noId: !!options?.noId, limitsOk, own, at: context.decoratorTarget, ...added };
   program.stateMap($lib.stateKeys.paged).set(target, paged);
 }
