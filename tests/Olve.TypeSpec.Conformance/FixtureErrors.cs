@@ -46,8 +46,8 @@ public static class FixtureErrors
 /// <summary>
 /// Answers binding and validation failures with the envelope when the operation declares the
 /// status, else with the status alone: the first problem is the message, every problem goes in
-/// <c>details.problems</c> when there are several, and a <see cref="ParameterProblem"/> names its parameter as the
-/// <c>field</c>.
+/// <c>details.problems</c> when there are several, and a problem tagged <c>parameter:&lt;name&gt;</c> names its
+/// parameter as the <c>field</c>.
 /// </summary>
 public sealed class FixtureErrorWriter : IApiErrorWriter
 {
@@ -59,10 +59,13 @@ public sealed class FixtureErrorWriter : IApiErrorWriter
         }
 
         var entries = problems
-            .Select(p => new FixtureErrorProblem(FixtureErrors.InvalidRequest, p.FormattedMessage, (p as ParameterProblem)?.Parameter))
+            .Select(p => new FixtureErrorProblem(FixtureErrors.InvalidRequest, p.FormattedMessage, Parameter(p)))
             .ToList();
         var error = new FixtureError(FixtureErrors.InvalidRequest, entries[0].Message, new FixtureErrorDetails { Problems = entries.Count > 1 ? entries : null }, entries[0].Field);
         return TypedResults.Json(new FixtureErrorEnvelope(error), FixtureErrorJsonContext.Default.FixtureErrorEnvelope, statusCode: status);
     }
+
+    private static string? Parameter(ResultProblem problem) =>
+        problem.Tags.FirstOrDefault(t => t.StartsWith("parameter:", StringComparison.Ordinal))?["parameter:".Length..];
 }
 #endregion

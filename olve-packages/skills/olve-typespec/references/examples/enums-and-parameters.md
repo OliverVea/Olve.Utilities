@@ -2,7 +2,7 @@
 
 Generated from `src/typespec-csharp/test/fixtures/widgets.tsp` by the emitter's tests; do not edit.
 
-String enums serialize by wire value and bind from the query by wire value (`?color=red`), numeric enums by number. Parameters bind from path, query and header; a `@query(#{ explode: false })` string list binds from one comma-separated value. A string-enum value outside the contract is a 400 through the app's `IApiErrorWriter`, as an Olve.TypeSpec `ParameterProblem` naming the parameter (`'color' must be one of red, green, but was 'blue'.`).
+String enums serialize by wire value and bind from the query by wire value (`?color=red`), numeric enums by number. Parameters bind from path, query and header; a `@query(#{ explode: false })` string list binds from one comma-separated value. A string-enum value outside the contract is a 400 through the app's `IApiErrorWriter`, as a `ResultProblem` tagged `parameter:color` (`'color' must be one of red, green, but was 'blue'.`).
 
 ## Contract
 

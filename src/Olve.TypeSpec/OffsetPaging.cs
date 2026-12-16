@@ -8,8 +8,8 @@ namespace Olve.TypeSpec;
 /// <summary>
 /// Binds and checks the <c>offset</c> and <c>limit</c> of a <c>@paged</c> operation before its handler runs. A bad
 /// value (out of range, not a whole number, or given twice) is a 400 written by the API's <see cref="IApiErrorWriter"/>,
-/// like a failed request validation, naming the allowed range; each problem is a <see cref="ParameterProblem"/>, so
-/// the writer can say which parameter is wrong.
+/// like a failed request validation, naming the allowed range; each problem is tagged <c>parameter:offset</c> or
+/// <c>parameter:limit</c>, so the writer can say which parameter is wrong.
 /// </summary>
 public static class OffsetPaging
 {
@@ -39,7 +39,7 @@ public static class OffsetPaging
         List<ResultProblem> problems = [];
         if (!TryRead(offset, 0, out var offsetValue))
         {
-            problems.Add(new ParameterProblem("offset", "'offset' must be at least 0, but was '{0}'.", offset.ToString()));
+            problems.Add(ParameterTag.Problem("offset", "'offset' must be at least 0, but was '{0}'.", offset.ToString()));
         }
         else if (offsetValue < 0)
         {
@@ -48,7 +48,7 @@ public static class OffsetPaging
 
         if (!TryRead(limit, options.DefaultLimit, out var limitValue))
         {
-            problems.Add(new ParameterProblem("limit", "'limit' must be between 1 and {0}, but was '{1}'.", options.MaxLimit, limit.ToString()));
+            problems.Add(ParameterTag.Problem("limit", "'limit' must be between 1 and {0}, but was '{1}'.", options.MaxLimit, limit.ToString()));
         }
         else if (limitValue < 1 || limitValue > options.MaxLimit)
         {
@@ -62,7 +62,7 @@ public static class OffsetPaging
 
     /// <summary>
     /// The 400 answer when <paramref name="offset"/> is negative or <paramref name="limit"/> is outside
-    /// 1..<paramref name="maxLimit"/>, listing every problem as a <see cref="ParameterProblem"/>; <c>null</c> when both
+    /// 1..<paramref name="maxLimit"/>, listing every problem tagged with its parameter; <c>null</c> when both
     /// are valid. Code generated before <see cref="Bind"/> calls this; new code calls <see cref="Bind"/>.
     /// </summary>
     /// <param name="offset">The <c>offset</c> query parameter (0 when left out).</param>
@@ -86,11 +86,11 @@ public static class OffsetPaging
         return problems.Count == 0 ? null : errors.InvalidRequest(problems, StatusCodes.Status400BadRequest, operation);
     }
 
-    private static ParameterProblem OffsetProblem(int offset) =>
-        new("offset", "'offset' must be at least 0, but was {0}.", offset);
+    private static ResultProblem OffsetProblem(int offset) =>
+        ParameterTag.Problem("offset", "'offset' must be at least 0, but was {0}.", offset);
 
-    private static ParameterProblem LimitProblem(int limit, int maxLimit) =>
-        new("limit", "'limit' must be between 1 and {0}, but was {1}.", maxLimit, limit);
+    private static ResultProblem LimitProblem(int limit, int maxLimit) =>
+        ParameterTag.Problem("limit", "'limit' must be between 1 and {0}, but was {1}.", maxLimit, limit);
 
     /// <summary>
     /// One whole number (surrounding spaces and a sign allowed), or <paramref name="fallback"/> when the value is

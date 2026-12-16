@@ -46,9 +46,8 @@ The install and the compile then run in `Root`, and every `.tsp` under it is an 
 | `RequestValidation` | Runs the generated request-body validator before the handler. |
 | `OffsetPaging` | Binds and checks a `@paged` operation's `offset` and `limit` before the handler (`Bind`); a bad value (out of range, not a whole number, repeated) is the error writer's 400, naming the parameter and the allowed range. |
 | `PagingOptions` | A paged operation's `DefaultLimit` and `MaxLimit`, on its `ApiOperation.Paging`, for an app that needs them. |
-| `ParameterBindingException` | A parameter the generated code couldn't bind (a string-enum value outside the contract: `'view' must be one of a, b, but was 'c'.`). The middleware hands its `ParameterProblem` to the error writer. |
-| `ParameterProblem` | A problem with one request parameter (`Parameter`, its wire name), such as a paged `offset` or `limit` out of range or an unknown string-enum value; an error writer reads it to name the field, or to answer that parameter its own way. |
-| `BindingFailureMiddleware` | Answers `BadHttpRequestException` (malformed JSON, an `int` parameter given `abc`, a missing parameter) through the error writer, and a bare 400 the endpoint set without a body (how the request delegate generator reports a bad optional parameter). A `ParameterBindingException` reaches the writer as its `ParameterProblem`; the framework's own failures don't name their parameter. |
+| `ParameterBindingException` | A parameter the generated code couldn't bind (a string-enum value outside the contract: `'view' must be one of a, b, but was 'c'.`). The middleware hands its problem, tagged `parameter:<name>`, to the error writer. |
+| `BindingFailureMiddleware` | Answers `BadHttpRequestException` (malformed JSON, an `int` parameter given `abc`, a missing parameter) through the error writer, and a bare 400 the endpoint set without a body (how the request delegate generator reports a bad optional parameter). A `ParameterBindingException` reaches the writer as its tagged problem; the framework's own failures don't name their parameter. |
 | `JsonResponse<T>` | A response variant's JSON body with its status, serialized through the app's `JsonOptions` (no reflection, so it suits Native AOT). |
 | `TextResponse`, `StreamResponse` | A `text/*` body written as is; a binary body copied from a `Stream` as it is read, then disposed. |
 | `ResponseHeaders` | Sets a variant's declared `@header`s (null = not sent) before its body. |
@@ -161,13 +160,13 @@ internal sealed class ShapeArea : IShapesAreaHandler
 The error writer decides the body of a binding or validation failure. This one answers its envelope when the operation declares the status and the bare status otherwise:
 
 ```cs
-// ../../tests/Olve.TypeSpec.Conformance/FixtureErrors.cs#L46-L67
+// ../../tests/Olve.TypeSpec.Conformance/FixtureErrors.cs#L46-L70
 
 /// <summary>
 /// Answers binding and validation failures with the envelope when the operation declares the
 /// status, else with the status alone: the first problem is the message, every problem goes in
-/// <c>details.problems</c> when there are several, and a <see cref="ParameterProblem"/> names its parameter as the
-/// <c>field</c>.
+/// <c>details.problems</c> when there are several, and a problem tagged <c>parameter:&lt;name&gt;</c> names its
+/// parameter as the <c>field</c>.
 /// </summary>
 public sealed class FixtureErrorWriter : IApiErrorWriter
 {
@@ -179,15 +178,18 @@ public sealed class FixtureErrorWriter : IApiErrorWriter
         }
 
         var entries = problems
-            .Select(p => new FixtureErrorProblem(FixtureErrors.InvalidRequest, p.FormattedMessage, (p as ParameterProblem)?.Parameter))
+            .Select(p => new FixtureErrorProblem(FixtureErrors.InvalidRequest, p.FormattedMessage, Parameter(p)))
             .ToList();
         var error = new FixtureError(FixtureErrors.InvalidRequest, entries[0].Message, new FixtureErrorDetails { Problems = entries.Count > 1 ? entries : null }, entries[0].Field);
         return TypedResults.Json(new FixtureErrorEnvelope(error), FixtureErrorJsonContext.Default.FixtureErrorEnvelope, statusCode: status);
     }
+
+    private static string? Parameter(ResultProblem problem) =>
+        problem.Tags.FirstOrDefault(t => t.StartsWith("parameter:", StringComparison.Ordinal))?["parameter:".Length..];
 }
 ```
 
-The writer is also where an app answers a binding failure its own way, per parameter. The runtime's middleware answers binding failures itself (an app middleware added before `Use…Api` never sees them), so the writer is the place to refine them; it gets the matched operation, and the generated code's own binding (a paged `offset` or `limit`, a string-enum value outside the contract) arrives as a `ParameterProblem` naming the parameter: `problems[0] is ParameterProblem { Parameter: "view" }`. The framework binds other parameters (an `int` or `bool` given text), and its failures carry no name; under Native AOT they arrive as `A request parameter could not be bound.`
+The writer is also where an app answers a binding failure its own way, per parameter. The runtime's middleware answers binding failures itself (an app middleware added before `Use…Api` never sees them), so the writer is the place to refine them; it gets the matched operation, and the generated code's own binding (a paged `offset` or `limit`, a string-enum value outside the contract) arrives as a `ResultProblem` tagged `parameter:<wire name>`: `problems[0].Tags.Contains("parameter:view")`. The framework binds other parameters (an `int` or `bool` given text), and its failures carry no name; under Native AOT they arrive as `A request parameter could not be bound.`
 
 Wiring: the generated `Add…Api` registers the JSON context and makes binding failures reach the middleware; `AddOperationHandlers()`, generated into the app by the package's source generator, registers every `[OperationHandler]` class in the assembly (transient, under its operation's interface; a class that only implements the interface, such as a decorator, isn't registered); the app registers its `IApiErrorWriter`; the generated `Use…Api` checks every handler is registered (fail fast, not a runtime 500), adds the middleware and maps every operation. It returns the route builders, for app-side conventions such as authorization (`endpoints.ShapesGet.RequireAuthorization("read")`).
 
@@ -249,7 +251,7 @@ interface WidgetPages {
 }
 ```
 
-The request carries an `OffsetPagination Pagination`, already bound and checked by the generated endpoint (`OffsetPaging.Bind`, the same under Native AOT): a negative offset, a limit outside 1..maxLimit, a value that isn't one whole number (`limit=abc`, `1.5`, an overflow, `limit=1&limit=2`) is a 400 from the `IApiErrorWriter` naming the allowed range (`'limit' must be between 1 and 5, but was 6.`, `… but was 'abc'.`), and the handler doesn't run. Each problem is a `ParameterProblem` whose `Parameter` is `offset` or `limit`, so the writer can name the field. The limits are on the operation, `FixtureOperations.WidgetPagesList.Paging` (`PagingOptions(2, 5)`), for an app that needs them. `Slice<T>` is Olve.Utilities' own, so the handler orders its items and pages them with `Paginate`; the slice converts implicitly to `Ok` and is written as `{ items, offset, limit, totalCount }`:
+The request carries an `OffsetPagination Pagination`, already bound and checked by the generated endpoint (`OffsetPaging.Bind`, the same under Native AOT): a negative offset, a limit outside 1..maxLimit, a value that isn't one whole number (`limit=abc`, `1.5`, an overflow, `limit=1&limit=2`) is a 400 from the `IApiErrorWriter` naming the allowed range (`'limit' must be between 1 and 5, but was 6.`, `… but was 'abc'.`), and the handler doesn't run. Each problem is tagged `parameter:offset` or `parameter:limit`, so the writer can name the field. The limits are on the operation, `FixtureOperations.WidgetPagesList.Paging` (`PagingOptions(2, 5)`), for an app that needs them. `Slice<T>` is Olve.Utilities' own, so the handler orders its items and pages them with `Paginate`; the slice converts implicitly to `Ok` and is written as `{ items, offset, limit, totalCount }`:
 
 ```cs
 // ../../tests/Olve.TypeSpec.Conformance/FixtureHandlers.cs#L223-L234
