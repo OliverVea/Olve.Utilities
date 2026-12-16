@@ -1,3 +1,9 @@
+## v0.68.0 (2026-12-16)
+
+### Feat
+
+- **olve-session**: publish olve, the shared sign-in of the Olve CLIs, as @olivervea/olve-session
+
 ## v0.67.0 (2026-12-15)
 
 ### Feat
