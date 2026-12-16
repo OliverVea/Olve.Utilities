@@ -66,6 +66,20 @@ jobs:
       - run: npm run check
         working-directory: src/typespec-csharp
 
+  olve-session-tests:
+    name: Tests (@olivervea/olve-session)
+    if: ${{ !startsWith(github.event.head_commit.message, 'bump:') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+        working-directory: src/olve-session
+      - run: bun run format:check && bun run typecheck && bun test
+        working-directory: src/olve-session
+
   aot-smoke:
     name: Native AOT smoke test (Olve.TypeSpec)
     if: ${{ !startsWith(github.event.head_commit.message, 'bump:') }}
@@ -88,6 +102,7 @@ jobs:
       - test-ubuntu
       - test-windows
       - emitter-tests
+      - olve-session-tests
       - aot-smoke
     runs-on: ubuntu-latest
     outputs:
@@ -203,6 +218,36 @@ jobs:
         working-directory: src/typespec-csharp
       - run: npm publish --access public
         working-directory: src/typespec-csharp
+        env:
+          NODE_AUTH_TOKEN: ${{ steps.npm-secret.outputs.secret }}
+
+  publish-olve-session:
+    name: Publish @olivervea/olve-session to npm
+    needs:
+      - bump-version
+    if: "${{ needs.bump-version.outputs.changed == 'true' }}"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: v${{ needs.bump-version.outputs.version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Get npm token from OpenBao
+        id: npm-secret
+        uses: ./.github/actions/openbao-secret
+        with:
+          role-id: ${{ secrets.OPENBAO_ROLE_ID }}
+          secret-id: ${{ secrets.OPENBAO_SECRET_ID }}
+          secret-path: external/data/npm/olive-utilities
+          secret-field: token
+      # Like the emitter, the package shares the repo's version, set only here.
+      - run: npm version "${{ needs.bump-version.outputs.version }}" --no-git-tag-version
+        working-directory: src/olve-session
+      - run: npm publish --access public
+        working-directory: src/olve-session
         env:
           NODE_AUTH_TOKEN: ${{ steps.npm-secret.outputs.secret }}
 
