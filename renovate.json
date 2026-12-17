@@ -3,6 +3,7 @@
   "description": "Self-hosted Renovate (olve-renovate) opens dependency updates on its nightly run and merges each itself (rebase) once the PR's checks pass and the release is 3 days old. Runtime-dependency bumps keep Renovate's fix(deps) title, so commitizen releases them.",
   "extends": ["config:recommended"],
   "minimumReleaseAge": "3 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
   "internalChecksFilter": "strict",
   "automerge": true,
   "platformAutomerge": false,
