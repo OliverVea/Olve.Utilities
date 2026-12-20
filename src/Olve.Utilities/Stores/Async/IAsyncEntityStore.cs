@@ -20,10 +20,14 @@ namespace Olve.Utilities.Stores.Async;
 /// still building. A write that would set a new key in a unique index that is not ready fails with
 /// <see cref="IndexNotReadyProblem"/>, because the database's constraint can't see every row's key; a write that
 /// keeps the entity's key in such an index leaves that index's stored columns as they are, so it neither fails nor
-/// fills them (the schema manager's catch-up does).
+/// fills them (the schema manager's catch-up does). The store reads index states at open, again after a write hits
+/// a not-ready index (at most once a second) and every 30 seconds on the app's <see cref="TimeProvider"/>, so an
+/// index the manager made ready stops refusing keys without a restart.
 /// </para>
 /// <para>
-/// Entities are immutable values (records changed with <c>with</c>). They are stored as JSON written with the
+/// Entities are immutable values (records changed with <c>with</c>). Every backend returns its own copy: a read and
+/// every input to a <see cref="MutateAsync"/> delegate are deserialized from the stored bytes, so mutating one
+/// changes nothing stored, in memory as in SQLite. They are stored as JSON written with the
 /// schema's <see cref="System.Text.Json.Serialization.Metadata.JsonTypeInfo{T}"/>, so the store is Native AOT
 /// capable: no reflection serialization and no runtime expression compilation.
 /// </para>
@@ -89,11 +93,12 @@ public interface IAsyncEntityStore<T, TId>
     /// <summary>
     /// Inserts or replaces <paramref name="entity"/>. A value equal to the stored one under the no-op rule writes
     /// nothing and reports no change. The reported <see cref="EntityChange{T,TId}.Before"/> is the value this write
-    /// replaced: on database backends the store reads the row with its version and writes only if the version is
-    /// unchanged, retrying otherwise, exactly as <see cref="MutateAsync"/> does. Fails with
+    /// replaced. On SQLite the read and the write share one <c>BEGIN IMMEDIATE</c> transaction, so Set never conflicts
+    /// and never retries. On a backend whose read runs outside the write's transaction, the store writes only if the
+    /// version is unchanged and retries otherwise, as <see cref="MutateAsync"/> does. Fails with
     /// <see cref="UniqueIndexViolationProblem"/> if another entity holds one of its unique keys, with
     /// <see cref="IndexNotReadyProblem"/> if it changes a key in a unique index that is not ready, and with
-    /// <see cref="ConcurrencyConflictProblem"/> when it could not commit within the retry budget. If the entity is
+    /// <see cref="ConcurrencyConflictProblem"/> when such a backend could not commit within the retry budget. If the entity is
     /// deleted between the read and the write, the retry finds it absent and adds it (an Added change with no
     /// <c>Before</c>): Set means "make it this value".
     /// </summary>
@@ -144,13 +149,16 @@ public interface IAsyncEntityStore<T, TId>
     /// <summary>
     /// <see cref="MutateAsync"/> applied to what <paramref name="query"/> matches, read by keyset in chunks and
     /// written one transaction per chunk, so a large match never sits in memory and a failure keeps the chunks
-    /// already committed. Returns how many changes committed. The pass has <see cref="StreamAsync"/>'s guarantees:
+    /// already committed. Returns a <see cref="BulkMutationResult{TId}"/>: committed, declined and failed counts, and
+    /// a sample of up to 100 failures with their problems (a unique violation, an invalid key, a refused key, an
+    /// exhausted retry budget); the pass continues past a failed entity. The pass has <see cref="StreamAsync"/>'s guarantees:
     /// on an index whose sort key the mutation changes, an entity moved ahead of the cursor is seen again (and
     /// mutated again, so make the change idempotent or filter on the old key), one moved behind it is not. Declined
     /// and no-op entities are skipped; an entity whose version changed between read and write is re-read and
     /// skipped if it no longer matches.
     /// </summary>
-    ValueTask<long> MutateWhereAsync(EntityQuery<T> query, Func<T, Result<T>> change, CancellationToken ct = default);
+    ValueTask<BulkMutationResult<TId>> MutateWhereAsync(
+        EntityQuery<T> query, Func<T, Result<T>> change, CancellationToken ct = default);
 
     /// <summary>
     /// <see cref="DeleteAsync"/> for many ids, in as few statements as the backend allows. The result at position

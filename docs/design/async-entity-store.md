@@ -29,7 +29,7 @@ them and how. §13 records every finding about them that earlier reviews raised,
   - `StreamAllAsync`
   - bounds, sourcing
   - .NET 11 at 1.0.0
-- **Revision 4** (this one), after two second-round reviews. Each change is listed with the finding it answers in
+- **Revision 4,** after two second-round reviews. Each change is listed with the finding it answers in
   Appendix A:
   - **Scope:** MongoDB, PostgreSQL and multi-instance are cut to requirements and known issues (§12, §13).
   - **Names:** a hash collision of physical names is refused, never shared. Every table's logical store and
@@ -59,6 +59,20 @@ them and how. §13 records every finding about them that earlier reviews raised,
     a process that kept running old code.
   - **Generation records** are garbage-collected.
   - **Open questions** are cut to what stages 1 and 2 need, each with a proposed answer (§19).
+- **Revision 5** (this one), after two final-check reviews of revision 4. Each change is listed in Appendix B:
+  - **Index incarnations:** generation records name a per-creation incarnation, so an index dropped, compacted and
+    added back is rebuilt in full instead of trusting stamps from before the drop (§11, §12).
+  - **Blocked unique indexes:** `RequireReady` is on by default, `ResolveDuplicatesAsync` resolves duplicates
+    without deleting rows, and stores re-read index states while open (§4, §11, question 13).
+  - **`MutateWhereAsync`** returns committed, declined and failed counts with a sample of failures (§3).
+  - **SQLite whole-index reads** carry the index's `IS NOT NULL` predicate, so they return only indexed rows and
+    seek (§4).
+  - **In-memory copies:** the in-memory backend keeps only serialized bytes and deserializes every read, so a
+    mutated entity can't desynchronise it (§5, question 6).
+  - **Fingerprints** are 64 bits, and the manager stores and compares the full SHA-256 identity (§4, §5).
+  - Smaller fixes: string literals inside interpolation holes, the id tie-break on unique ordered indexes, the
+    in-memory structures named, `SetAsync`'s retry budget, the drift check stated as a boundary (question 20), and
+    the ARM question dropped.
 
 The layering:
 
@@ -117,7 +131,7 @@ public interface IAsyncEntityStore<T, TId> where T : class, IHasId<TId> where TI
     ValueTask<IReadOnlyList<T>> GetManyAsync(IReadOnlyCollection<TId> ids, CancellationToken ct = default);
     ValueTask<IReadOnlyList<Result>> SetManyAsync(IReadOnlyList<T> entities, CancellationToken ct = default);
     ValueTask<IReadOnlyList<Result<T>>> MutateManyAsync(IReadOnlyList<TId> ids, Func<T, Result<T>> change, CancellationToken ct = default);
-    ValueTask<long> MutateWhereAsync(EntityQuery<T> query, Func<T, Result<T>> change, CancellationToken ct = default);
+    ValueTask<BulkMutationResult<TId>> MutateWhereAsync(EntityQuery<T> query, Func<T, Result<T>> change, CancellationToken ct = default);
     ValueTask<IReadOnlyList<DeletionResult>> DeleteManyAsync(IReadOnlyList<TId> ids, CancellationToken ct = default);
     ValueTask<long> DeleteWhereAsync(EntityQuery<T> query, CancellationToken ct = default);
 
@@ -145,6 +159,8 @@ public interface IEntityStoreSchemaManager   // one per backend, next to its pro
     ValueTask<IReadOnlyList<StoreStatus>> ReconcileAsync(IReadOnlyList<StoreTarget> targets, SchemaApplyOptions? options = null, CancellationToken ct = default);
     ValueTask<IReadOnlyList<StoreStatus>> DropRetiredAsync(IReadOnlyList<StoreTarget> targets, CancellationToken ct = default);
     ValueTask<IReadOnlyList<StoreStatus>> CompactAsync(IReadOnlyList<StoreTarget> targets, CancellationToken ct = default);
+    ValueTask<IReadOnlyList<StoreStatus>> ResolveDuplicatesAsync<T, TId>(EntitySchema<T, TId> schema, EntityIndex<T> index,
+        Func<IReadOnlyList<T>, IReadOnlyList<T>> resolve, StoreSegment segment = default, CancellationToken ct = default) …;
     ValueTask<IReadOnlyList<IndexVerification>> VerifyAsync(StoreTarget target, int sampleSize, CancellationToken ct = default);
 }
 ```
@@ -189,15 +205,19 @@ var gone = await runs.DeleteWhereAsync(Runs.ByCreated.Query().Below(now.AddDays(
   - Codec round trips for `Id<T>`, `ShortId<T>`, enums, `DateTimeOffset?`, and enums by value.
   - Fingerprints were equal across spacing (`r=>r.Status` against `r => r.Status`), comments (`/* v1 */`,
     `// n`, a comment containing an apostrophe), and line breaks.
-  - Fingerprints differed for `>=` against `>`, and for whitespace inside a string literal.
+  - Fingerprints differed for `>=` against `>`, for whitespace inside a string literal, and for a literal inside
+    an interpolation hole (`$"{r.Number}{" x"}"` against `$"{r.Number}{"x"}"`).
+  - A fingerprint is 16 hex characters and a prefix of the 64-character identity hash. `RequireReady` defaults to
+    on.
   - Refused, as expected: method-group and wrapped selectors (`Wrap(r => r.Number)`), a default enum sort key, NaN,
     1001 distinct `In` keys, and 17 keys on an ordered `In`. 1500 keys with 1000 distinct were accepted.
-  - The longest table name came out at 63 characters and the longest index name at 61.
+  - The longest table name came out at 63 characters and the longest index name at 52.
 
 ## 3. Member by member
 
 **`ValueTask` everywhere.** The in-memory backend, and a tiered store serving from its in-memory tier, finish
-synchronously, and `ValueTask` makes those calls allocation-free. On .NET 11, runtime async should also cut the
+synchronously, and `ValueTask` saves them the `Task` allocation. (The in-memory backend still allocates the
+entity it deserializes for each read, §5.) On .NET 11, runtime async should also cut the
 state-machine cost for database backends without changing the signatures. That is an **assumption** from the
 runtime-async design notes, not measured here. Stage 2's benchmarks measure it.
 
@@ -224,7 +244,7 @@ under the schema's type info. A write of `next` over a current entity is a no-op
   unchanged value look changed. That costs one extra write and event, and never loses a change.
 - **A lossy converter** (one that truncates precision, say) makes values that differ only in the lost part count as
   equal. That's correct, because storage would lose the difference anyway.
-- **The in-memory backend follows the same rule.** It keeps `S(current)` next to each object, so a write
+- **The in-memory backend follows the same rule.** It stores only `S(current)` and compares bytes, so a write
   serializes once. Tests written against in-memory therefore hold on SQLite.
 - **This is not what `main` does.** `EntityStore` compares with record equality (`EqualityComparer<T>.Default`,
   `src/Olve.Utilities/Stores/EntityStore.cs:78` and `:127`). The new rule differs on purpose. Record equality on a
@@ -247,12 +267,19 @@ would have returned.
 - **`MutateManyAsync` takes one delegate for every id.** A per-id delegate (#95's `(TId, Func)` tuples) costs a
   closure per entity, and one delegate can switch on the entity when the change differs.
 - **`MutateWhereAsync` and `DeleteWhereAsync` read the matches in keyset chunks.** So "cancel every running run of
-  pipeline X" or "delete runs older than 90 days" never holds the whole match in memory. They return counts as
-  `long`.
+  pipeline X" or "delete runs older than 90 days" never holds the whole match in memory. `DeleteWhereAsync` returns
+  a count as `long`.
   - Both condition each write on the version read. A row that changed in between is re-read, and is mutated or
     deleted only if it still matches. So `Before` is always the value replaced or deleted.
-  - `MutateWhereAsync` counts committed changes. An entity the mutation moves ahead of the cursor is seen and
-    counted again, so the change should be idempotent, or the query should filter on the old key.
+  - `MutateWhereAsync` returns a `BulkMutationResult<TId>`: `Committed`, `Declined` and `Failed` counts, and
+    `FailureSample`, the first 100 failures in pass order, each an `EntityFailure<TId>(Id, Problem)`. A failure is
+    what the same single write would have returned: a unique violation, an invalid key, a key refused by a unique
+    index that isn't ready, or `ConcurrencyConflictProblem` after the retry budget. The pass goes on past it.
+    Declines are the delegate's own choice, so they are counted, not sampled. So "cancel every running run" that
+    lost one run to a busy worker says which run is still running, and why. A deletion can't fail per row, so
+    `DeleteWhereAsync` keeps its count.
+  - An entity the mutation moves ahead of the cursor is seen and counted again, so the change should be
+    idempotent, or the query should filter on the old key.
   - Neither sees an entity that starts matching behind the cursor during the pass.
   - Each chunk is its own transaction and fires its own `Changed` event. A failure leaves earlier chunks committed
     and already reported.
@@ -343,11 +370,18 @@ that #96's database-side updates can't touch indexed fields without recomputing 
 **Index versions are fingerprints.** Each selector parameter carries a `[CallerArgumentExpression]` companion, so
 the compiler passes the selector's source text into the index.
 
-- **What is hashed.** `EntityIndex.Fingerprint` is 8 hex characters of a SHA-256 over:
+- **What is hashed.** `EntityIndex.IdentityHash` is the full SHA-256, in hex, over the parts below, and
+  `EntityIndex.Fingerprint` is its first 16 hex characters (64 bits). Two versions of one index collide with
+  probability about n²/2⁶⁵. The manager also stores the full identity hash with each index version and refuses a
+  declared index whose fingerprint matches a stored one with a different identity, so even a collision can't reuse
+  another version's columns. The hash is over:
   - the **selector, sort and filter text, tokenized**. Outside literals, comments are dropped and whitespace is
     removed. One space is kept only where removing it would join two tokens: two identifier characters, or two
     operator characters, so `> =` stays different from `>=`. String, char, verbatim and raw literals are copied
-    as they are, so `"a  b"` and `"a b"` are different keys.
+    as they are, so `"a  b"` and `"a b"` are different keys. An interpolated string is copied whole, holes
+    included: a string literal nested in a hole (`$"{r.A + "  "}"`) no longer ends the outer literal early, so
+    editing it changes the fingerprint. Whitespace inside a hole is kept too, which can only cost a needless
+    rebuild, never a missed one.
   - the column kinds and uniqueness
   - the **identity of each codec**, for example `int64`, `utc-ticks`,
     `enum-name:RunStatus(Running,Succeeded,Failed)`, `enum-value:Priority(Low=0,Medium=1,High=2)`, `(guid,int64)`,
@@ -368,6 +402,11 @@ the compiler passes the selector's source text into the index.
   - a change in what a custom codec does without a change of its identity
 
   The schema manager's sampled verification (§11) is a **check** for those, **not a guarantee**.
+
+  **An accepted boundary.** Oliver's requirement that index drift be caught holds for everything the fingerprint
+  sees. For what it can't see, the sampled check is probabilistic: a drift in a rare entity can pass it (§11 gives
+  the odds). This design states that as a boundary of the requirement rather than claiming more. Whether to accept
+  it, and what to add if not, is §19 question 20.
 
 **Where index drift can come from, and the recommendation.** Stored index values drift from what the code would
 compute only when the outcome of a selector or `includeWhen` depends on something its own text doesn't show:
@@ -405,12 +444,24 @@ their own text and by the sampled check for the rest. This is a recommendation, 
   instead of an exception escaping the store.
 
 **Partial indexes** (`includeWhen`) keep "the open ones" cheap without holding them in memory. An index of active
-attempts holds only active attempts. In SQLite they are partial indexes (`WHERE ix_active_<fp>_k0 IS NOT NULL`).
+attempts holds only active attempts.
+
+**Every SQLite index is partial, and every query on it says so.** An entity outside an index (a null key or sort
+key, or `includeWhen` false) has NULL in that index's columns. So every database index is created with
+`WHERE <first column> IS NOT NULL`, the first key column, or the first sort column of an `OrderedView`. And every
+query the store runs on an index repeats that predicate, including the whole-index reads: `DistinctKeysAsync`,
+`CountAsync` without keys, and an `OrderedView` with no range. Without it, a whole-index read returns rows that
+aren't in the index (a NULL key decoded as a `TKey`, or left-out entities sorted first), and SQLite can't use a
+partial index for it, so it scans the table and sorts. The third-round Claude review probed this on SQLite 3.45.1:
+without the predicate, `SELECT DISTINCT k0` and `ORDER BY s0, id` planned `SCAN runs` with a temp B-tree over a
+partial index; with it, both planned `SEARCH … USING (COVERING) INDEX (k0>?)`. The contract suite pins it (§15).
 
 **Unique ordered indexes are stored without the id.** A non-unique ordered index is stored over
 `(key…, sort…, id)`, which gives the total order. A unique one can't use that shape, because adding `id` makes
 every entry unique. It is stored as `UNIQUE (key…, sort…)` instead. Its ties can't exist, so the order is already
-total. In SQLite, `WHERE k = ? ORDER BY s`, the keyset form `k = ? AND s > ?` and `s <= ? … DESC LIMIT 1` all read
+total, and the backend leaves `id` out of `ORDER BY` and of the keyset for such an index: `ORDER BY s` and
+`s > ?` instead of `ORDER BY s, id` and `(s, id) > (?, ?)`. With `id` left in, SQLite adds `USE TEMP B-TREE FOR
+RIGHT PART OF ORDER BY` (probed by the third-round Claude review). In SQLite, `WHERE k = ? ORDER BY s`, the keyset form `k = ? AND s > ?` and `s <= ? … DESC LIMIT 1` all read
 that index without a temp B-tree. This was checked with `EXPLAIN QUERY PLAN` on SQLite 3.45.1.
 
 **A unique index that isn't ready.** While a unique index is `Building`, rows not yet backfilled have no value in
@@ -425,27 +476,50 @@ entity's key in that index:
 
 The "keeps the key" row matters when existing rows hold a duplicate. Rows X and Y share key k from before the index
 existed. The backfill fills X and fails on Y, so the index stays `Building` with the duplicate listed. Writes to Y
-still succeed, because they don't touch the column, and a person resolves the duplicate when it suits them.
+still succeed, because they don't touch the column.
 
-A single process never meets the refusal in normal running, because `ApplyAsync` makes the index ready before the
-store opens. It meets it only while a duplicate blocks readiness.
+**A blocked unique index is an outage for new keys,** so it must not open silently. For Pipelines' unique
+`(PipelineId, Number)`, every `AddAsync` of a new run sets a new key and would be refused until the duplicate is
+gone. And renumbering X or Y changes its key, so the store itself could resolve the duplicate only by deleting a
+row. Three rules follow:
+- **`StoreOpenOptions.RequireReady` is on by default.** With one writing release at a time the manager runs
+  first, so a `Building` index at open means something blocks it. `OpenAsync` throws
+  `StoreSchemaNotReadyException`, naming the index and its blocker (the colliding keys), and the app fails at
+  startup instead of refusing writes later. Turning it off starts the app anyway, with the refusals above.
+- **The manager resolves duplicates without deleting rows.** `ResolveDuplicatesAsync(schema, index, resolve)`
+  runs under the migration lease while no release serves. It passes each group of entities sharing a key to the
+  app's `resolve` delegate (renumber all but one, say) and writes the replacements it returns: the same ids, a new
+  version, stamped and with the index columns filled. Each group commits in one transaction, conditional on no
+  entity of the group having changed. A replacement that collides again is reported in `Blocker`, and a rerun
+  continues. Once no duplicate is left, the catch-up makes the index `Ready`. Manager writes fire no `Changed`
+  events, because no store is open.
+- **An open store re-reads index states.** At open, after a write hits a not-ready index (at most once a second),
+  and every 30 seconds on the app's `TimeProvider`. So with `RequireReady` off, an index the manager makes
+  ready stops refusing keys without a restart.
+
+**Who creates the "generation that lacks U".** The store does, inside the write's own `BEGIN IMMEDIATE`: it looks
+up or inserts the generation record for "the target minus U" before stamping the row. Reconcile's garbage
+collection of unreferenced records also runs inside `BEGIN IMMEDIATE`, so SQLite's single writer orders the two:
+the GC never deletes a record a committed row references, and a store write never stamps a record the GC deleted.
 
 ### How the two stage-1/2 backends answer each query
 
 Table `runs`: `id`, `version`, `sg` (schema generation, §11), `data`, plus `ix_<index>_<fp>_k<n>` key columns and
-`ix_<index>_<fp>_s<n>` sort columns. The table shortens `ix_a_<fp>_k0` to `k0`.
+`ix_<index>_<fp>_s<n>` sort columns. The table shortens `ix_a_<fp>_k0` to `k0`, and leaves out the
+`k0 IS NOT NULL` (or `s0 IS NOT NULL`) predicate that every SQLite query on an index carries (above). The
+in-memory structures are immutable snapshots, swapped as a whole under the write lock (§5).
 
 | Query | SQLite | In-memory |
 |---|---|---|
-| `Equal(k)` | `WHERE k0 = ? ORDER BY id` on index `(k0, id)` | `Dictionary<IndexKey, SortedSet<id>>` |
+| `Equal(k)` | `WHERE k0 = ? ORDER BY id` on index `(k0, id)` | `ImmutableDictionary<IndexKey, ImmutableSortedSet<id>>` |
 | `In(a, b)` (unordered) | a page: `WHERE k0 IN (?, ?) ORDER BY k0, id` on `(k0, id)`, read in index order with no sort. A stream: key by key in key order, `WHERE k0 = ? AND id > ? ORDER BY id LIMIT 500`, then the next key. Both plans were checked with `EXPLAIN QUERY PLAN`: `(k=?)` and `(k=? AND id>?)`, with no temp B-tree. A row-value keyset `(k0, id) > (?, ?)` over the whole `IN` list doesn't seek, so it isn't used | the sets in key order |
-| `OrderedIndex.Equal(k).AtMost(s).Descending()` | `WHERE k0 = ? AND s0 <= ? ORDER BY s0 DESC, id DESC` on `(k0, s0, id)` | per-key sorted structure |
+| `OrderedIndex.Equal(k).AtMost(s).Descending()` | `WHERE k0 = ? AND s0 <= ? ORDER BY s0 DESC, id DESC` on `(k0, s0, id)`; on a unique index `ORDER BY s0 DESC` on `(k0, s0)` | per-key `ImmutableSortedSet<(sort, id)>` |
 | `OrderedIndex.In(a, b)` | one range per key, merged: `UNION ALL` of per-key `… LIMIT n` subqueries, then `ORDER BY s0, id LIMIT n`. Reads at most keys × n rows per chunk | k-way merge of the per-key structures |
 | `FirstAsync` | the query + `LIMIT 1` | first element |
-| `CountAsync` | `SELECT count(*)` over the index (covering) | set count |
+| `CountAsync` | `SELECT count(*) … WHERE k0 IS NOT NULL` (and the keys), over the index (covering) | set count |
 | `QueryAsync(page)` | `LIMIT ? OFFSET ?` + count | slice |
 | `StreamAsync` | keyset chunks: `WHERE (s0, id) > (?, ?) ORDER BY s0, id LIMIT 500` | keyset over the sorted structure, same guarantees (§8) |
-| `DistinctKeysAsync` | `SELECT DISTINCT k0` (index scan), streamed | the dictionary's keys |
+| `DistinctKeysAsync` | `SELECT DISTINCT k0 … WHERE k0 IS NOT NULL`, a covering index search, streamed | the dictionary's keys |
 | unique | `CREATE UNIQUE INDEX` over `(k…)` or `(k…, s…)` | checked under the write lock |
 
 ## 5. Storage: in-memory and SQLite
@@ -464,14 +538,15 @@ forms:
 | Name | Form | Longest |
 |---|---|---|
 | table / collection | `<store>` for the default segment; `<store>__<segment>` when that fits in 63; else `<store>__<segment prefix>__h<10 hex>`, 40 bits of SHA-256(`store/segment`) | 63 |
-| column / field | `ix_<index>_<fp>_k<n>`, `ix_<index>_<fp>_s<n>` | 47 |
-| database index | `ix_<index>_<fp>_<16 hex>`, 64 bits of SHA-256(table) | 61 |
+| column / field | `ix_<index>_<fp>_k<n>`, `ix_<index>_<fp>_s<n>`, with the 16-hex fingerprint | 56 |
+| database index | `ix_<index>_<16 hex>`, 64 bits of SHA-256(`table/fingerprint`) | 52 |
 
 - **Long names hash, and a hash collision is refused, never shared.** Truncated hashes are not injective. Two long
   segments of one store collide with probability about n²/2⁴¹: 0.27% at 77,000 segments. So the meta records store
   every table's **logical store and segment**. The manager refuses to create, and the provider refuses to open, a
   table whose record names a different owner.
-- **Index names get the same ownership check.** Index names now carry 64 bits of the table hash (about n²/2⁶⁵).
+- **Index names get the same ownership check.** Index names carry 64 bits of a hash of the table and the
+  fingerprint (about n²/2⁶⁵), so two segments, or two versions of one index, get different names.
   Before treating an existing index of the expected name as built, the manager checks it belongs to the expected
   table (SQLite `sqlite_master.tbl_name`).
 - **Names can't collide by construction.** Names contain no `__` of their own, so the plain and hashed table forms
@@ -493,18 +568,25 @@ forms:
   | Table | Holds |
   |---|---|
   | `__olve_store_tables` | physical table → logical store and segment |
-  | `__olve_store_indexes` | per table and index version: name, fingerprint, columns, state, blocker, backfill progress, `retired_at` |
-  | `__olve_store_generations` | per table: generation number → its set of index versions; which one is the target, and when it was applied |
+  | `__olve_store_indexes` | one row per **incarnation** of an index version (its row id is the incarnation id, §11): name, fingerprint, full identity hash, columns, state, blocker, backfill progress, `retired_at`, `dropped_at` |
+  | `__olve_store_generations` | per table: generation number → its set of incarnation ids; which one is the target, and when it was applied |
   | `__olve_store_sequences` | per table, so per store **and segment**: the version counter (§6) |
   | `__olve_store_locks` | per table: lease owner, expiry, fencing token (§11) |
 
 **In-memory**: a new class, not today's `EntityStore`, because it must honour the same contract: versions, unique
 indexes, the JSON no-op rule and `Slice` order.
-- **Entities are kept as objects** next to their serialized bytes. Reads allocate nothing, and the no-op rule
-  compares bytes without serializing the current value again (§19, question 6).
-- **Index structures** are maintained under one write lock per store. The lock covers only the compare-and-write,
-  never the `MutateAsync` delegate (§6).
-- **Reads are lock-free** over immutable snapshots, in line with #86.
+- **Entities are kept only as their serialized bytes** `S(x)`, never as objects. Every read deserializes a fresh
+  instance, and so does every input to a `MutateAsync` delegate. Mutating a returned entity, an entity passed to
+  `AddAsync`, or a delegate's input therefore changes nothing stored, exactly as on SQLite. The interface says
+  entities are immutable values, but `where T : class` can't enforce it, and cached objects would let a mutation
+  show in reads while the bytes and index entries stayed old. The cost is a deserialization and its allocation
+  per read. The in-memory backend is for tests and small data, and the synchronous `EntityStore` stays the fast
+  path (§19, question 6).
+- **Index structures** are immutable: `ImmutableDictionary<IndexKey, ImmutableSortedSet<…>>` per unordered index
+  and `ImmutableSortedSet<(sort, id)>` per key of an ordered one, plus the id → bytes map. A write builds the new
+  snapshot and swaps it in as one reference under one write lock per store. The lock covers only the
+  compare-and-swap, never the `MutateAsync` delegate (§6).
+- **Reads are lock-free:** each takes the current snapshot reference and reads it, in line with #86.
 - **Its schema manager** registers the schema in the provider's catalogue and builds the index structures, so the
   same "apply, then open" order holds. Nothing persists, so every index is ready as soon as it is applied.
 
@@ -540,7 +622,9 @@ other writers.
   when the row is absent: then it inserts (`INSERT … ON CONFLICT (id) DO NOTHING`, an insert that targets the
   primary key only). If another writer inserted first, it goes back to the read. If the entity is deleted between
   the read and the write, the retry finds it absent and adds it, an `Added` change with no `Before`: Set means
-  "make it this value". In SQLite the whole loop runs inside one `BEGIN IMMEDIATE`, so it never retries.
+  "make it this value". In SQLite the whole loop runs inside one `BEGIN IMMEDIATE`, so it never conflicts, never
+  retries and never returns `ConcurrencyConflictProblem`. The retry budget applies only on a backend whose read
+  runs outside the write's transaction (the `SetAsync` XML docs say the same).
 - **`AddAsync`** inserts the same way. Losing the insert is `EntityExistsProblem`.
 - **Batches.**
   - **SQLite:** one read for the batch (`WHERE id IN (…)`, chunked under the parameter limit), the delegates in the
@@ -666,7 +750,7 @@ backend, owns the layout:
 |---|---|---|
 | store missing, a declared index **Absent**, or the code's declared index versions ≠ the target generation | throws `StoreSchemaNotReadyException` naming each difference and saying to run the schema manager | waits until a manager applies matching schemas, up to `WaitTimeout`, then throws |
 | a physical table owned by another logical store or segment | throws | throws |
-| a declared index **Building** | opens; writes maintain it; queries on it throw `IndexNotReadyException` | the same, unless `RequireReady` |
+| a declared index **Building** | throws by default (`RequireReady` is on), naming the index and its blocker (§4). With `RequireReady` off: opens; writes maintain it; queries on it throw `IndexNotReadyException` | waits for it to become ready, up to `WaitTimeout` (with `RequireReady` off, opens as in the default column) |
 | all **Ready** | opens | opens |
 
 **Queries on a not-ready index throw**, rather than returning a `Result`. A not-ready index is a deployment state,
@@ -724,8 +808,11 @@ target generation; the last call wins. States follow from it:
 | not in the target, columns still there | `Retiring`; nothing queries it, and it is dropped after `RetainRetiredFor` |
 
 **`ApplyAsync` (expand):**
-1. Record the target generation. Create missing stores, and record each table's logical store and segment,
-   refusing a physical name another store owns.
+1. Create missing stores, and record each table's logical store and segment, refusing a physical name another
+   store owns. For each target index version with no live incarnation, insert an incarnation record (state
+   `Absent`, with its fingerprint and identity hash). Then record the target generation over the incarnation ids.
+   `OpenAsync`'s target check compares the code's fingerprints and identity hashes with the target's, read through
+   those records.
 2. For each target index version that is absent, add its columns, then its database index. In SQLite,
    `ALTER TABLE ADD COLUMN` is a schema change that doesn't touch rows
    ([ALTER TABLE](https://www.sqlite.org/lang_altertable.html#altertabaddcol)). `CREATE INDEX` scans the whole
@@ -745,7 +832,8 @@ target generation; the last call wins. States follow from it:
      indexes still fill and can become `Ready`. U stays `Building`, and `Blocker` lists up to 10 colliding keys
      (`GROUP BY <key columns> HAVING count(*) > 1 LIMIT 10`).
 4. Verify a sample of ready indexes (below), then run `ReconcileAsync`. With `WaitForReady`, keep reconciling until
-   every target index is `Ready` or `WaitTimeout` passes.
+   every target index is `Ready` or `WaitTimeout` passes. A unique index blocked by duplicates never becomes
+   ready by waiting: `ResolveDuplicatesAsync` (§4) or a fix to the data unblocks it.
 
 **`ReconcileAsync`** never changes the target. It does four things:
 - **Catch-up:** a `Building` index is caught up, with the same conditional, lease-checked chunks. The rows
@@ -767,10 +855,35 @@ byte per row in SQLite's record format ([file format](https://www.sqlite.org/fil
 leftover columns are cheap. With one writing release, no live writer still uses a dropped index. Drops while
 several releases are live are a known issue for stage 3/4 (§13).
 
+**Incarnations.** Generation records list **incarnation ids**, not index names and fingerprints. Each time the
+manager creates an index version's database index (and its columns, unless leftover ones of the same name are
+still there), it inserts a new row in `__olve_store_indexes`, and that row's id is the incarnation. Dropping the
+database index ends the incarnation (`dropped_at`). Without this, a drop followed by a re-add loses rows:
+1. Release A declares index X with fingerprint f1, and every row carries generation G1, which lists X_f1.
+2. Release B drops X. Rows B never touches keep G1, so G1 survives the GC and still lists X_f1.
+3. After the grace period X's index is dropped, and `CompactAsync` removes its columns.
+4. Release A comes back. The selector text is the same, so the fingerprint is f1 again, and the new columns are
+   empty.
+5. If generations named fingerprints, every row on G1 would seem to have X_f1 already, so the backfill would skip
+   it and the catch-up would mark X `Ready` while it misses every row untouched since release A. A unique X's
+   constraint couldn't see those keys either.
+
+With incarnations, the re-added X is a new incarnation that no old generation lists. Every row lacks it, so the
+backfill recomputes every row. Leftover SQLite columns of the same name (a drop without compaction) still hold the
+old incarnation's values, and those can be stale: rows written while the index was undeclared kept keys they no
+longer have. So before creating the database index of a new incarnation over leftover columns, the manager sets
+them to NULL in lease-checked chunks. Otherwise `CREATE UNIQUE INDEX` would index the stale keys, and the backfill
+could hit a false unique violation against a key a row no longer has, a phantom `Blocker` that `RequireReady` turns
+into a failed startup. This is
+also the rule before compaction: a re-add after a drop always rebuilds, even when the old columns are still there.
+That can cost a rebuild the old values might have spared, and keeps one simple rule: after a drop, nothing from the
+old incarnation is trusted.
+
 **Rollback** is applying the previous release's schemas. A single process does it by starting the previous image,
-whose startup apply runs first. Its index versions re-enter the target. If their columns are still there (inside
-`RetainRetiredFor`), they go back to `Building`, and the catch-up recomputes only the rows the newer release wrote,
-whose `sg` lacks them. No full rebuild. Past the grace period, a rollback rebuilds.
+whose startup apply runs first. Its index versions re-enter the target. Inside `RetainRetiredFor` their database
+index was never dropped, so they keep their incarnation: they go back to `Building`, and the catch-up recomputes
+only the rows the newer release wrote, whose `sg` lacks that incarnation. No full rebuild. Past the grace period
+the incarnation has ended, so a rollback rebuilds in full (above).
 
 **`VerifyAsync`** also runs in `ApplyAsync`, with `VerifySampleSize`, default 100 rows per index.
 1. Pick rows by seeking from random ids (`WHERE id >= ? ORDER BY id LIMIT 1`, repeated), never with
@@ -786,7 +899,7 @@ probability `1 - (1 - p)^n`. With `n = 100`:
 - drift in one row out of a million about 0.01% of the time
 
 So it catches a changed computed member that affects many rows, not a rare edge case, and that is why §4 recommends
-indexing stored fields.
+indexing stored fields. That is the accepted boundary of the drift requirement (§4, §19 question 20).
 
 **Changing a selector that must stay queryable.** A new fingerprint is a new index version, and it can't answer
 queries until it is `Ready`. With startup apply, the backfill finishes before the store opens, so a single process
@@ -818,7 +931,8 @@ the stage 1/2 format blocks them:
 | **Per-row independent batches on PostgreSQL** | The contract fixes the outcome: per-row results, repeated ids in input order, inserts that target only the id conflict (§3, §6), and events per commit. How PostgreSQL meets it is a backend choice. |
 | **One ordered version per store and segment** | The rule "drawn after the read, fresh per attempt" is in the contract (`EntityChange.Version`). Cross-entity commit order is only promised for in-memory and SQLite. Other backends state their own. |
 | **Fencing that storage enforces on PostgreSQL and MongoDB** | The lease row with its token is in the stage-2 format. The contract only says chunks must be fenced at write time (`IEntityStoreSchemaManager` docs). |
-| **Several live releases**: an instance registry, generations across instances, catch-up before `Ready`, retiring only once no live instance writes an index | `sg` per row, generation records, the target generation and the index states are in the stage-1/2 format. `IndexStatus` takes added details as init-only properties. A registry is a new meta table, and `OpenAsync`'s target check becomes "my generation is acceptable". |
+| **Index incarnations on every backend** | Generation records name incarnation ids, not (name, fingerprint), in the stage-1/2 format (§11). Every later backend must do the same: a drop ends an incarnation, and a re-add of the same version starts a new one that no old generation lists, so it rebuilds in full. A MongoDB or PostgreSQL manager that keyed generations by fingerprint would reintroduce the drop-compact-re-add gap. |
+| **Several live releases**: an instance registry, generations across instances, catch-up before `Ready`, retiring only once no live instance writes an index | `sg` per row, generation records over incarnations, the target generation and the index states are in the stage-1/2 format. `IndexStatus` takes added details as init-only properties. A registry is a new meta table, and `OpenAsync`'s target check becomes "my generation is acceptable". |
 | **A cross-instance change feed** | `Changed` is defined as in-process (§7). A feed is a separate opt-in interface on the provider (for example `IEntityChangeFeed<T, TId>`), polled by `version` or driven by a backend mechanism. Nothing in the store changes. |
 | **Online DDL on a shared database** | DDL lives only in the manager, so lock timeouts, concurrent index builds and invalid-index recovery are manager internals. |
 
@@ -921,8 +1035,9 @@ The review files are not in the repo.
 
 - **No hidden full scans.** Every query method is an index seek or range, or a merge of a bounded number of ranges
   (ordered `In`). The only table scan is `StreamAllAsync`, which is visible in code review. A query over a whole
-  index (an `OrderedView` with no range, `CountAsync` of an index without keys) is an index scan, linear in the
-  index's size.
+  index (an `OrderedView` with no range, `CountAsync` of an index without keys, `DistinctKeysAsync`) reads the
+  whole index, linear in the index's size, and never the table: in SQLite it carries the `IS NOT NULL` predicate,
+  so it is a search over the partial index (§4).
 - **Memory** scales with the page (at most `MaxLimit`), the chunk or the batch (at most `MaxBatchSize`), not the
   table. This is the property Pipelines needs.
 - **Round trips.** A read takes one. A write takes a read and a conditional write, plus one more per conflict. On
@@ -933,7 +1048,7 @@ The review files are not in the repo.
   - Single-column keys encode without allocating (`IndexValue` and `IndexKey` are structs), and a composite key
     allocates one small array.
   - Rows deserialize from pooled buffers.
-  - The in-memory backend's reads allocate nothing beyond the `Slice`.
+  - The in-memory backend deserializes each entity it returns, one allocation per entity, as SQLite does (§5).
 - **The SQLite spike** (Python `sqlite3` against SQLite 3.45, rows of about 2 KB JSON, WAL) was a throwaway script
   in a scratch directory, not in the PR. Its numbers are **unreproducible from the repo**, and stage 2's
   BenchmarkDotNet suite in C# replaces them and decides. What it showed:
@@ -983,6 +1098,16 @@ each backend is a different configuration, and nothing runs twice against the sa
     pre-existing duplicate.
 - **Invalid keys:** a throwing selector and a NaN key fail with `InvalidIndexKeyProblem`, and a null key leaves the
   entity out of the index.
+- **Whole-index reads skip left-out entities:** with entities whose key or sort key is null, or whose
+  `includeWhen` is false, `DistinctKeysAsync`, `CountAsync` without keys and an `OrderedView` read with no range
+  return only indexed entities. On SQLite the same rows also assert `EXPLAIN QUERY PLAN` shows a `SEARCH` on the
+  index and no temp B-tree, for a plain and a partial index, and for a unique ordered index read by key and sort.
+- **Copies:** mutating an entity returned by `GetAsync`, an entity after passing it to `AddAsync`, and a
+  `MutateAsync` delegate's input before declining, changes nothing: reads, queries and the next no-op check see
+  the stored value. This runs on every backend, so in-memory can't drift from SQLite.
+- **`MutateWhereAsync` failures:** a pass with a unique violation, a throwing selector and a declined entity
+  returns the right counts, and the sample names each failed id with its problem (messages asserted), capped at
+  100.
 - **Bounds:** these all throw, with messages asserted:
   - `In(...)` over `MaxKeys` distinct keys (and duplicates are removed first)
   - an ordered `In` over 16 keys
@@ -1004,7 +1129,7 @@ each backend is a different configuration, and nothing runs twice against the sa
   - `OpenAsync` on an absent store or index, on a store whose target generation differs from the code's indexes, or
     on a table owned by another logical store, throws `StoreSchemaNotReadyException` with its message asserted.
   - Under `Wait`, it opens once a manager applies.
-  - A query on a `Building` index throws `IndexNotReadyException`.
+  - With `RequireReady` off, a query on a `Building` index throws `IndexNotReadyException`.
 - **The schema manager,** a contract suite of its own run against every backend's manager:
   - **Lifecycle:**
     - Add an index to a populated store and apply: it is backfilled and `Ready`.
@@ -1024,7 +1149,20 @@ each backend is a different configuration, and nothing runs twice against the sa
   - **Plan:** `PlanAsync` lists exactly the steps `ApplyAsync` then takes.
   - **Drift:** a selector whose meaning changed without a new fingerprint is found by `VerifyAsync`, and each
     `DriftAction` behaves as stated.
-  - **Generations:** unreferenced generation records are deleted by reconcile.
+  - **Generations:** unreferenced generation records are deleted by reconcile, and a store write's "generation
+    lacking U" racing the GC never leaves a row on a deleted record.
+  - **Incarnations:** declare index X and populate, apply a release without X, drop and compact it, then apply X
+    again with the same fingerprint. Every row is rebuilt, and a query on X returns every matching row.
+  - **Leftover columns:** declare a unique index, apply a release without it and drop it without compacting,
+    move rows' keys while it is undeclared (row 1 from k to j, row 2 from i to k), then re-add it. It becomes
+    `Ready` with no blocker, and queries return the current keys.
+  - **Fingerprint identity:** a seeded index record with the declared fingerprint and a different identity hash
+    is refused.
+  - **Blocked unique index:** with a pre-existing duplicate, `ApplyAsync` leaves the index `Building` with the
+    keys in `Blocker`, and `OpenAsync` throws by default, its message asserted. `ResolveDuplicatesAsync` with a
+    renumbering delegate makes it `Ready`, a delegate that creates a new collision leaves it blocked and reported,
+    and a store opened with `RequireReady` off accepts new keys after the index becomes ready, without reopening
+    (fake clock).
 - **Restart:** close, reopen and read back. For in-memory this is skipped with an explicit reason, since there is
   nothing to persist.
 - **The JSON contract:** entities round-trip through the source-generated `JsonTypeInfo`.
@@ -1089,8 +1227,8 @@ a .NET 11 runtime feature, and the `ValueTask` signatures don't change for it.
   - EF Core's migrations history table is the model for `__olve_store_generations`.
   - Expand/contract is what MySQL's online schema-change tools do (gh-ost, pt-online-schema-change).
   - Marten's duplicated fields are the closest .NET relative of app-computed index columns.
-- **#95's comment said "ARM first".** This proposal is shaped by Pipelines, the consumer with the out-of-memory
-  problem. Whether ARM still goes first is §19 question 8.
+- **#95's comment said "ARM first".** ARM is deprecated in favour of Orca, so Pipelines, the consumer with the
+  out-of-memory problem, is the proving ground.
 
 ## 18. Interface files
 
@@ -1099,6 +1237,7 @@ All are in `src/Olve.Utilities/Stores/Async/`, one type per file:
 | Group | Types |
 |---|---|
 | The store and backends | `IAsyncEntityStore`, `IAsyncEntityStoreProvider`, `IEntityStoreSchemaManager` |
+| Bulk results | `BulkMutationResult`, `EntityFailure` |
 | Schema | `EntitySchema`, `IEntitySchema`, `IEntitySchemaVisitor`, `StoreSegment`, `StoreNames`, `StoreNaming`, `StoreTarget` |
 | Indexes | `EntityIndex`, `EntityIndex<T>`, `EntityIndex<T, TKey>`, `OrderedIndex`, `OrderedView`, `IKeyedIndex` |
 | Queries | `EntityQuery`, `OrderedQuery`, `IndexBound` |
@@ -1123,12 +1262,16 @@ Each has a proposed answer. The stage 3/4 questions are in §13.
    `StreamAsync` reaches them meanwhile.
 5. **Exposing versions** (`GetVersionedAsync`, `ReplaceAsync(entity, expectedVersion)`) for HTTP ETags?
    *Proposed: not in v1.* It can be added without changing existing members.
-6. **The in-memory backend:** objects with their serialized bytes cached (zero-copy reads, the same no-op rule), or
-   serialize on every write and deserialize on every read (catches mutable entities, at an allocation cost)?
-   *Proposed: objects plus cached bytes.* The contract suite's JSON round-trip tests catch contract bugs.
+6. **The in-memory backend and mutable entities:** copy (store bytes only, deserialize on every read and delegate
+   input), freeze, or leave mutation undefined? *Proposed: copy.* `where T : class` can't enforce immutability, so
+   with cached objects a mutated entity shows the change in reads while its bytes and index entries stay old, and
+   a later no-op check can suppress the write. Freezing has no general mechanism for arbitrary records in .NET.
+   Leaving it undefined makes in-memory tests pass where SQLite behaves differently. Copying makes every backend
+   behave like SQLite, at one deserialization per read, and a contract test pins it (§5, §15).
 7. **Where it lives:** the interface in `Olve.Utilities` (`Olve.Utilities.Stores.Async`), backends in separate
    `Olve.Utilities.Stores.*` packages? *Proposed: yes.*
-8. **Proving ground:** Pipelines first, then ARM? *Proposed: yes.* Pipelines has the out-of-memory problem.
+8. **Proving ground:** Pipelines. *Settled:* ARM is deprecated in favour of Orca, and Pipelines has the
+   out-of-memory problem.
 9. **Not-ready queries throw `IndexNotReadyException`** rather than returning a `Result`? *Proposed: yes,* to keep
    query signatures plain.
 10. **The fingerprint source:** `[CallerArgumentExpression]` with the tokenizer, lambdas only? *Proposed: yes for
@@ -1138,9 +1281,12 @@ Each has a proposed answer. The stage 3/4 questions are in §13.
 12. **Enums:** keys stored by name with every member name in the codec identity, so adding a member rebuilds its
     indexes. Sort keys refuse the default and need `EnumByValue` or `Enum` explicitly. *Proposed: yes.* The
     alternative, hashing only the type name, makes adding a member free but lets a rename orphan rows silently.
-13. **A building unique index:** refuse writes that set a new key, and let writes that keep the key leave its
-    columns alone (§4)? *Proposed: yes.* The alternative is to accept new keys and live with possible duplicates
-    until the index is ready.
+13. **A building unique index:** refuse writes that set a new key, let writes that keep the key leave its columns
+    alone, open with `RequireReady` on by default, and resolve duplicates with `ResolveDuplicatesAsync` (§4)?
+    *Proposed: yes.* A blocked index then fails the app at startup, naming the duplicates, instead of refusing every
+    new key while running, and the duplicates can be fixed without deleting rows. The alternatives are to accept
+    new keys and live with possible duplicates until the index is ready, or to have `ApplyAsync` fail outright
+    when a unique index is blocked (stricter, but it also stops the release's other indexes from going ready).
 14. **Indexing stored fields:** a recommendation, or a rule (an analyzer warning when a selector calls a member with
     a body or captures a variable)? *Proposed: a recommendation in 1.0; an analyzer later if drift shows up.*
 15. **Retired indexes:** `RetainRetiredFor` of 7 days, with SQLite columns removed only by `CompactAsync`?
@@ -1154,6 +1300,13 @@ Each has a proposed answer. The stage 3/4 questions are in §13.
     `MaxBatchSize` 10,000? *Proposed: yes,* all configurable on `StoreOpenOptions`, except the two query constants.
 19. **Legacy documents:** should a no-op `Set` leave a legacy document's bytes as they are, with no API to force a
     rewrite? *Proposed: yes.* Add a manager "rewrite documents" operation later if a migration needs one.
+20. **The drift requirement's boundary:** the fingerprint catches every change to a selector's own text, but a
+    change inside a member it calls, a captured value or a codec under the same identity is caught only by the
+    sampled check, which misses rare drift (§11: one row in a million is found about 0.01% of the time). Accept
+    that as a stated boundary of the requirement? *Proposed: yes,* with the recommendation to index stored fields
+    (question 14) and a manual `version:` bump whenever a computed selector's members change. The stricter options
+    are an analyzer that requires `version:` on selectors calling members with bodies or capturing values, or a
+    full verification (every row) in `ApplyAsync`, linear in the table. Oliver's choice.
 
 ## Appendix A. Round-2 findings and where they went
 
@@ -1203,3 +1356,20 @@ Each has a proposed answer. The stage 3/4 questions are in §13.
 | R6: internal inconsistencies | **Fixed:** single `ON CONFLICT (id)` rule, SQLite transaction wording, MongoDB shape removed from kept sections, the `MaxKeys` exception, the "never" claim. |
 | R9: meta records store logical names; generation growth | **Fixed** (§5, §11). |
 | R10: silently decided defaults | **Fixed:** open questions 12, 17 and 18. MongoDB blocks: §13 item 4. |
+
+## Appendix B. Final-check findings on revision 4 and where they went
+
+| Item | Disposition |
+|---|---|
+| Claude H1: drop, compact and re-add gives a `Ready` index with rows missing | **Fixed:** generation records list per-creation incarnation ids; a drop ends the incarnation, a re-add rebuilds in full, and leftover columns are cleared before the new database index is created; a rollback inside the grace period keeps its incarnation and its catch-up (§11, `IEntityStoreSchemaManager`). Carried into §12 as a requirement on every backend. Contract test in §15. |
+| Claude M1: a blocked unique index refuses every new key; duplicates resolvable only by deleting | **Fixed:** `RequireReady` on by default, so the app fails at startup naming the duplicates; `ResolveDuplicatesAsync` rewrites duplicate groups through an app delegate; stores re-read index states at open, on a not-ready hit and every 30 s; the store creates the "generation lacking U" inside its `BEGIN IMMEDIATE`, ordered against the GC (§4, §11, `StoreOpenOptions`, `SchemaApplyOptions`). Question 13 updated. |
+| Claude M2: `MutateWhereAsync` drops failures silently | **Fixed:** returns `BulkMutationResult<TId>` with counts and up to 100 sampled failures with problems (§3, `BulkMutationResult`, `EntityFailure`). |
+| Claude M3: whole-index SQL returns left-out rows and scans partial indexes | **Fixed:** every SQLite index is partial on its first column, and every query on it carries `IS NOT NULL` (§4, §14). Contract test with an `EXPLAIN QUERY PLAN` check (§15). |
+| Codex medium: in-memory cached objects desynchronise from bytes and indexes | **Fixed by copying:** in-memory stores bytes only and deserializes on every read and delegate input (§5, question 6). Contract test on every backend (§15). |
+| Codex low: 32-bit fingerprints can alias | **Fixed:** 64-bit fingerprint, and the full SHA-256 identity stored and compared by the manager (§4, §5, `EntityIndex.IdentityHash`). Index names are `ix_<index>_<16 hex of SHA-256(table/fingerprint)>`, at most 52 characters. |
+| Claude L1: a literal in an interpolation hole collapses | **Fixed:** the tokenizer tracks hole depth and nested literals, so the interpolated string is copied whole (§4, `EntityIndex`). Probe: `$"{r.Number}{" x"}"` and `$"{r.Number}{"x"}"` now differ. Whitespace inside holes is kept, which can cost a needless rebuild only. |
+| Claude L2: unique ordered index and the id tie-break | **Fixed:** the backend leaves `id` out of `ORDER BY` and the keyset for unique ordered indexes (§4). |
+| Claude L3: mutable dictionaries vs lock-free snapshots | **Fixed:** immutable structures named, swapped as one reference under the write lock (§4, §5). |
+| Claude L4: `SetAsync` retry budget on SQLite | **Fixed:** the budget applies only where the read is outside the write's transaction; SQLite never conflicts (§6, `SetAsync` XML docs). |
+| Codex low: sampled drift check vs requirement 8 | **Stated as an accepted boundary** (§4, §11) and put to Oliver as question 20, with a proposed answer. |
+| Coordinator: ARM | **Dropped:** ARM is deprecated in favour of Orca; question 8 settled, §17 updated. |

@@ -1,3 +1,5 @@
+using Olve.Utilities.Lookup;
+
 namespace Olve.Utilities.Stores.Async;
 
 /// <summary>
@@ -28,6 +30,16 @@ namespace Olve.Utilities.Stores.Async;
 /// after <see cref="SchemaApplyOptions.RetainRetiredFor"/>. Rolling back is applying the previous release's
 /// schemas: its index versions re-enter the target and, if their columns were retained, come back with a catch-up
 /// instead of a rebuild.
+/// </para>
+/// <para>
+/// <b>Incarnations.</b> Each time the manager creates an index version's columns and database index, it records a
+/// fresh incarnation id (the row id of the index record), and generation records list incarnation ids, not names
+/// and fingerprints. Dropping the database index ends its incarnation. Adding the same version back later creates a
+/// new incarnation that no old generation lists, so the backfill recomputes every row instead of trusting stamps
+/// from before the drop; leftover columns of the same name are cleared before the new database index is created. A
+/// rollback inside <see cref="SchemaApplyOptions.RetainRetiredFor"/> keeps the incarnation,
+/// so it still needs only a catch-up. The manager stores each version's <see cref="EntityIndex.IdentityHash"/> and
+/// refuses a declared index whose fingerprint matches a stored one with a different identity.
 /// </para>
 /// <para>
 /// <b>One writing release at a time (stages 1 and 2).</b> Stop the old release before the new one applies (a
@@ -85,6 +97,26 @@ public interface IEntityStoreSchemaManager
     /// </summary>
     ValueTask<IReadOnlyList<StoreStatus>> CompactAsync(
         IReadOnlyList<StoreTarget> targets, CancellationToken ct = default);
+
+    /// <summary>
+    /// Resolves the duplicate keys that keep the unique <paramref name="index"/> <see cref="IndexState.Building"/>,
+    /// under the migration lease, while no release serves the store. For each group of entities that share a key it
+    /// calls <paramref name="resolve"/> and writes what it returns: replacements with the same ids (a new version,
+    /// stamped and with the index columns filled). An entity of the group missing from the result is left as it was;
+    /// a returned entity outside the group is refused. Each group commits in one transaction, only if no entity of the
+    /// group changed since it was read. Writes raise no <see cref="IAsyncEntityStore{T,TId}.Changed"/> events.
+    /// A replacement that collides with another key keeps the index building and is reported again in
+    /// <see cref="IndexStatus.Blocker"/>; run it again. Once no duplicate is left, the index catches up and becomes
+    /// <see cref="IndexState.Ready"/>. Returns the state after.
+    /// </summary>
+    ValueTask<IReadOnlyList<StoreStatus>> ResolveDuplicatesAsync<T, TId>(
+        EntitySchema<T, TId> schema,
+        EntityIndex<T> index,
+        Func<IReadOnlyList<T>, IReadOnlyList<T>> resolve,
+        StoreSegment segment = default,
+        CancellationToken ct = default)
+        where T : class, IHasId<TId>
+        where TId : notnull;
 
     /// <summary>
     /// Recomputes the index entries of <paramref name="sampleSize"/> rows per index of <paramref name="target"/>

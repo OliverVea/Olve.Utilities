@@ -11,11 +11,13 @@ public sealed record StoreOpenOptions
 
     /// <summary>
     /// Whether to also wait (under <see cref="AbsentIndexBehavior.Wait"/>) or fail (under
-    /// <see cref="AbsentIndexBehavior.Fail"/>) while a declared index is <see cref="IndexState.Building"/>. Off by
-    /// default: during a rolling deploy an index only becomes ready after the new instances are up and writing it,
-    /// so requiring ready at open would deadlock. Turn it on for a single instance whose manager ran first.
+    /// <see cref="AbsentIndexBehavior.Fail"/>) while a declared index is <see cref="IndexState.Building"/>. On by
+    /// default: with one writing release at a time the manager runs first, so a building index at open means
+    /// something blocks it (typically duplicate keys in a unique index), and the app should not start with run
+    /// creation failing. The exception names the index and its blocker. Turn it off to start anyway, with queries
+    /// on the index throwing and new keys in a blocked unique index refused until it is ready.
     /// </summary>
-    public bool RequireReady { get; init; }
+    public bool RequireReady { get; init; } = true;
 
     /// <summary>
     /// The deepest offset <see cref="IAsyncEntityStore{T,TId}.QueryAsync"/> accepts: an offset above it throws

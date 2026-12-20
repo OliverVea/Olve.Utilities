@@ -44,17 +44,18 @@ public static class StoreNaming
 
     /// <summary>
     /// The database index of <paramref name="index"/> on <paramref name="table"/>:
-    /// <c>ix_&lt;index&gt;_&lt;fingerprint&gt;_&lt;16 hex of the table&gt;</c>, at most 61 characters. SQLite and PostgreSQL
-    /// scope index names to the database or schema, so the table must be part of it. 64 bits of the table hash make
-    /// a collision between segments negligible (about n²/2⁶⁵), and the manager still checks that an existing index
-    /// of this name belongs to <paramref name="table"/> before treating it as built.
+    /// <c>ix_&lt;index&gt;_&lt;16 hex of SHA-256(table/fingerprint)&gt;</c>, at most 52 characters. SQLite and
+    /// PostgreSQL scope index names to the database or schema, so the table must be part of it. 64 bits make a
+    /// collision negligible (about n²/2⁶⁵), and the manager still checks that an existing index of this name
+    /// belongs to <paramref name="table"/> and to this index version before treating it as built.
     /// </summary>
     public static string IndexName(string table, EntityIndex index) =>
-        $"ix_{index.Name}_{index.Fingerprint}_{Hash(table, 8)}";
+        $"ix_{index.Name}_{Hash($"{table}/{index.Fingerprint}", 8)}";
 
     /// <summary>
     /// A column (or document field) of <paramref name="index"/>: <c>ix_&lt;index&gt;_&lt;fingerprint&gt;_k&lt;n&gt;</c> for
-    /// key column <paramref name="position"/>, <c>…_s&lt;n&gt;</c> for a sort column. At most 47 characters.
+    /// key column <paramref name="position"/>, <c>…_s&lt;n&gt;</c> for a sort column. At most 56 characters (with a
+    /// 16-hex fingerprint and fewer than 100 columns).
     /// </summary>
     public static string ColumnName(EntityIndex index, bool sortColumn, int position) =>
         $"{index.ColumnPrefix}_{(sortColumn ? 's' : 'k')}{position}";

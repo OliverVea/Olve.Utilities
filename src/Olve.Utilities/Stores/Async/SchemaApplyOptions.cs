@@ -27,8 +27,10 @@ public sealed record SchemaApplyOptions
     public TimeSpan RetainRetiredFor { get; init; } = TimeSpan.FromDays(7);
 
     /// <summary>
-    /// Whether <see cref="IEntityStoreSchemaManager.ApplyAsync"/> waits, reconciling as instances come and go, until
-    /// every index of the target generation is <see cref="IndexState.Ready"/>, or returns after one pass.
+    /// Whether <see cref="IEntityStoreSchemaManager.ApplyAsync"/> keeps reconciling until every index of the target
+    /// generation is <see cref="IndexState.Ready"/>, or returns after one pass. With one writing release at a time
+    /// one pass finishes everything a pass can; waiting only helps while another manager (a migrate job) is still
+    /// backfilling. A blocked unique index never becomes ready by waiting.
     /// </summary>
     public bool WaitForReady { get; init; }
 

@@ -44,7 +44,8 @@ public abstract class EntityIndex
         KeyExpression = keyExpression;
         SortExpression = sortExpression;
         FilterExpression = filterExpression;
-        Fingerprint = ComputeFingerprint();
+        IdentityHash = ComputeIdentityHash();
+        Fingerprint = IdentityHash[..16];
     }
 
     /// <summary>The index name, unique within its schema.</summary>
@@ -58,10 +59,11 @@ public abstract class EntityIndex
     public int? ManualVersion { get; }
 
     /// <summary>
-    /// Identifies what this index computes, as 8 hex characters: a SHA-256 over the column kinds, the codec
-    /// identities (<see cref="IndexKeyCodec{TKey}.Identity"/>), uniqueness and either the
-    /// <see cref="ManualVersion"/> or the selector and filter source text. The source text is captured at compile
-    /// time and normalised by collapsing whitespace outside string and character literals.
+    /// Identifies what this index computes, as 16 hex characters (64 bits): the start of <see cref="IdentityHash"/>,
+    /// a SHA-256 over the column kinds, the codec identities (<see cref="IndexKeyCodec{TKey}.Identity"/>),
+    /// uniqueness and either the <see cref="ManualVersion"/> or the selector and filter source text. The source text
+    /// is captured at compile time and tokenized: comments and whitespace between tokens are dropped, literals
+    /// (including literals inside interpolation holes) are kept as written.
     /// <para>
     /// The fingerprint is part of every physical name of the index (<see cref="StoreNaming"/>), so two versions
     /// of an index are two sets of columns: old and new code can run side by side during a deploy without
@@ -77,6 +79,13 @@ public abstract class EntityIndex
     /// </para>
     /// </summary>
     public string Fingerprint { get; }
+
+    /// <summary>
+    /// The full SHA-256 (64 hex characters) the <see cref="Fingerprint"/> is cut from. The schema manager stores it
+    /// with each index version and refuses a declared index whose fingerprint matches a stored version but whose
+    /// identity hash doesn't, so even a 64-bit collision can't make two definitions share columns.
+    /// </summary>
+    public string IdentityHash { get; }
 
     /// <summary>
     /// The prefix of this index version's columns: <c>ix_&lt;name&gt;_&lt;fingerprint&gt;</c>, at most 44 characters.
@@ -161,7 +170,7 @@ public abstract class EntityIndex
         return s[end..].TrimStart().StartsWith("=>", StringComparison.Ordinal);
     }
 
-    private string ComputeFingerprint()
+    private string ComputeIdentityHash()
     {
         var text = new StringBuilder()
             .Append(string.Join(',', KeyKinds)).Append('|')
@@ -177,8 +186,7 @@ public abstract class EntityIndex
                 .Append(Normalize(SortExpression)).Append('|')
                 .Append(Normalize(FilterExpression));
 
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString()));
-        return Convert.ToHexStringLower(hash.AsSpan(0, 4));
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
     }
 
     // Formatting and comments must not make a new index, but a literal's content must. Outside literals, comments
@@ -242,14 +250,18 @@ public abstract class EntityIndex
         return end < 0 ? s.Length : end + 2;
     }
 
-    // Returns the index after the literal starting at start, or start + 1 when no literal starts there.
+    // Returns the index after the literal starting at start, or start + 1 when no literal starts there. In an
+    // interpolated literal ($"…", $@"…"), a hole ({…}, not {{) is skipped as code: nested literals inside it are
+    // skipped by recursion and braces are counted, so an inner '"' doesn't end the outer literal.
     private static int LiteralEnd(string s, int start)
     {
         var i = start;
         while (i < s.Length && s[i] is '$' or '@') i++; // prefixes: $, @, $@, @$, $$…
         if (i >= s.Length || s[i] is not ('"' or '\'')) return start + 1;
 
-        var verbatim = s.AsSpan(start, i - start).Contains('@');
+        var prefix = s.AsSpan(start, i - start);
+        var verbatim = prefix.Contains('@');
+        var interpolated = prefix.Contains('$');
         var quote = s[i];
 
         if (quote == '"' && s.AsSpan(i).StartsWith("\"\"\""))
@@ -264,12 +276,35 @@ public abstract class EntityIndex
         while (i < s.Length)
         {
             if (!verbatim && s[i] == '\\') { i += 2; continue; }
+            if (interpolated && quote == '"' && s[i] == '{')
+            {
+                if (i + 1 < s.Length && s[i + 1] == '{') { i += 2; continue; }
+                i = HoleEnd(s, i);
+                continue;
+            }
+
             if (s[i] == quote)
             {
                 if (verbatim && i + 1 < s.Length && s[i + 1] == quote) { i += 2; continue; }
                 return i + 1;
             }
             i++;
+        }
+
+        return s.Length;
+    }
+
+    // Returns the index after the interpolation hole whose '{' is at start.
+    private static int HoleEnd(string s, int start)
+    {
+        var depth = 0;
+        var i = start;
+        while (i < s.Length)
+        {
+            var c = s[i];
+            if (c == '{') depth++;
+            else if (c == '}' && --depth == 0) return i + 1;
+            i = c is '{' or '}' ? i + 1 : LiteralEnd(s, i);
         }
 
         return s.Length;
