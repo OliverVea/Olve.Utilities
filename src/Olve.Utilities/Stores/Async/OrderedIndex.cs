@@ -1,5 +1,5 @@
 using System.Collections.Immutable;
-using System.Text.RegularExpressions;
+using System.Runtime.CompilerServices;
 
 namespace Olve.Utilities.Stores.Async;
 
@@ -17,31 +17,39 @@ public sealed class OrderedIndex<T, TKey, TSort> : EntityIndex<T>, IKeyedIndex<T
     private readonly Func<T, TSort> _sort;
 
     /// <summary>Declares an ordered index with an equality prefix.</summary>
-    /// <param name="name">The index name; see <see cref="EntityIndex{T}.Name"/>.</param>
+    /// <param name="name">The index name; see <see cref="EntityIndex.Name"/>.</param>
     /// <param name="key">Selects the equality key. Pure and cheap.</param>
-    /// <param name="keyCodec">Encodes the equality key.</param>
     /// <param name="sort">Selects the sort key. Pure and cheap.</param>
-    /// <param name="sortCodec">Encodes the sort key.</param>
-    /// <param name="version">The selector version; see <see cref="EntityIndex{T}.Version"/>.</param>
+    /// <param name="keyCodec">Encodes the equality key; <see langword="null"/> uses the built-in default.</param>
+    /// <param name="sortCodec">Encodes the sort key; <see langword="null"/> uses the built-in default.</param>
     /// <param name="unique">
     /// Whether key and sort key together are unique (e.g. a run number within its pipeline).
     /// </param>
     /// <param name="includeWhen">Leaves out entities it rejects. Pure and cheap.</param>
+    /// <param name="version">A manual version that pins the fingerprint; see <see cref="EntityIndex.Fingerprint"/>.</param>
+    /// <param name="keyExpression">Filled in by the compiler; do not pass.</param>
+    /// <param name="sortExpression">Filled in by the compiler; do not pass.</param>
+    /// <param name="filterExpression">Filled in by the compiler; do not pass.</param>
     public OrderedIndex(
         string name,
         Func<T, TKey> key,
-        IndexKeyCodec<TKey> keyCodec,
         Func<T, TSort> sort,
-        IndexKeyCodec<TSort> sortCodec,
-        int version = 1,
+        IndexKeyCodec<TKey>? keyCodec = null,
+        IndexKeyCodec<TSort>? sortCodec = null,
         bool unique = false,
-        Func<T, bool>? includeWhen = null)
-        : base(name, version, unique, keyCodec.Kinds, sortCodec.Kinds, includeWhen)
+        Func<T, bool>? includeWhen = null,
+        int? version = null,
+        [CallerArgumentExpression(nameof(key))] string keyExpression = "",
+        [CallerArgumentExpression(nameof(sort))] string sortExpression = "",
+        [CallerArgumentExpression(nameof(includeWhen))] string? filterExpression = null)
+        : base(name, version, unique, (keyCodec ?? IndexKeyCodec<TKey>.Default).Kinds,
+            (sortCodec ?? IndexKeyCodec<TSort>.Default).Kinds, includeWhen, keyExpression, sortExpression,
+            filterExpression)
     {
         _key = key;
         _sort = sort;
-        KeyCodec = keyCodec;
-        SortCodec = sortCodec;
+        KeyCodec = keyCodec ?? IndexKeyCodec<TKey>.Default;
+        SortCodec = sortCodec ?? IndexKeyCodec<TSort>.Default;
     }
 
     /// <inheritdoc />

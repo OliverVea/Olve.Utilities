@@ -11,7 +11,13 @@ namespace Olve.Utilities.Stores.Async;
 /// Reads go by id or through an index declared up front in <see cref="Schema"/>. There is no arbitrary predicate
 /// and no "list everything into memory": every query is backed by a database index on every backend, so none of
 /// them is a hidden full scan. The one full pass, <see cref="StreamAsync"/> over <see cref="EntityQuery{T}.All"/>,
-/// is explicit and streams in chunks.
+/// is explicit and streams in chunks. A query on an index that is not <see cref="IndexState.Ready"/> throws
+/// <see cref="IndexNotReadyException"/>.
+/// </para>
+/// <para>
+/// The store never changes its storage layout: tables, index columns, backfills and drops belong to the backend's
+/// <see cref="IEntityStoreSchemaManager"/>. Writes fill the columns of every declared index that exists, ready or
+/// still building.
 /// </para>
 /// <para>
 /// Entities are immutable values (records changed with <c>with</c>). They are stored as JSON written with the

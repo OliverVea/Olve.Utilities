@@ -6,6 +6,21 @@ leaves room for #96 (Stores v2) and sits next to #86 (in-memory store variants).
 The interface is in `src/Olve.Utilities/Stores/Async/` and compiles. Its
 XML docs are the contract. This document explains the reasoning.
 
+**Revision 2 (2026-12-20), after Oliver's review:**
+- Schema management is split out of the store into a per-backend schema manager (§11).
+- Codecs are optional for the built-in key types (§4).
+- An index's version comes from a fingerprint of its selector source, checked by sampled verification (§4, §11).
+- The design now covers multiple app instances: migration lock, instance registry, expand/contract (§11.4).
+- The MongoDB client is decided at the start of stage 3 (§10).
+
+The layering:
+
+```
+domain service ──► IAsyncEntityStore ◄── IEntityStoreSchemaManager
+                   (reads, writes, queries      (tables, index columns, backfill,
+                    on a schema that exists)     readiness, verification, drops)
+```
+
 ## 1. Why
 
 Olve.Pipelines' prod server ran out of memory. Every entity sat in an in-memory `EntityStore` loaded at startup:
@@ -63,10 +78,20 @@ public interface IAsyncEntityStore<T, TId> where T : class, IHasId<TId> where TI
     IAsyncEnumerable<TKey> DistinctKeysAsync<TKey>(IKeyedIndex<T, TKey> index, CancellationToken ct = default);
 }
 
-public interface IAsyncEntityStoreProvider   // one per backend + database
+public interface IAsyncEntityStoreProvider : IAsyncDisposable   // one per backend + database, per app instance
 {
-    ValueTask<IAsyncEntityStore<T, TId>> OpenAsync<T, TId>(
-        EntitySchema<T, TId> schema, StoreSegment segment = default, CancellationToken ct = default) …;
+    // Verifies the layout exists; never changes it.
+    ValueTask<IAsyncEntityStore<T, TId>> OpenAsync<T, TId>(EntitySchema<T, TId> schema,
+        StoreSegment segment = default, StoreOpenOptions? options = null, CancellationToken ct = default) …;
+}
+
+public interface IEntityStoreSchemaManager   // one per backend, next to its provider
+{
+    ValueTask<IReadOnlyList<StoreStatus>> GetStatusAsync(IReadOnlyList<StoreTarget> targets, CancellationToken ct = default);
+    ValueTask<IReadOnlyList<SchemaChange>> PlanAsync(IReadOnlyList<StoreTarget> targets, CancellationToken ct = default);
+    ValueTask<IReadOnlyList<StoreStatus>> ApplyAsync(IReadOnlyList<StoreTarget> targets, SchemaApplyOptions? options = null, CancellationToken ct = default);
+    ValueTask<IReadOnlyList<StoreStatus>> ReconcileAsync(IReadOnlyList<StoreTarget> targets, SchemaApplyOptions? options = null, CancellationToken ct = default);
+    ValueTask<IReadOnlyList<IndexVerification>> VerifyAsync(StoreTarget target, int sampleSize, CancellationToken ct = default);
 }
 ```
 
@@ -75,29 +100,34 @@ Declaring and using a store:
 ```csharp
 public static class Runs
 {
+    // No codecs: Id<T>, int, enums and DateTimeOffset have built-in defaults. No versions: each index's
+    // fingerprint comes from its selector source, captured at compile time.
     public static readonly OrderedIndex<Run, Id<Pipeline>, int> ByPipelineNumber = new(
-        "by_pipeline_number", r => r.PipelineId, IndexKeyCodecs.IdOf<Pipeline>(),
-        r => r.Number, IndexKeyCodecs.Int32, unique: true);
+        "by_pipeline_number", r => r.PipelineId, r => r.Number, unique: true);
 
     public static readonly EntityIndex<Run, RunStatus> Active = new(
-        "active", r => r.Status, IndexKeyCodecs.Enum<RunStatus>(), includeWhen: r => r.IsActive);
+        "active", r => r.Status, includeWhen: r => r.IsActive);
 
     public static readonly OrderedView<Run, DateTimeOffset> ByCreated = new(
-        "by_created", r => r.CreatedAt, IndexKeyCodecs.DateTimeOffset);
+        "by_created", r => r.CreatedAt);
 
     public static readonly EntitySchema<Run, Id<Run>> Schema = new(
-        "runs", AppJson.Default.Run, IndexKeyCodecs.IdOf<Run>(), ByPipelineNumber, Active, ByCreated);
+        "runs", AppJson.Default.Run, ByPipelineNumber, Active, ByCreated);
 }
 
-var runs = await provider.OpenAsync(Runs.Schema);                       // migrates the table first
+// At startup (single instance), or in a migrate command / pipeline step:
+await schemaManager.ApplyAsync([new StoreTarget(Runs.Schema)]);
+var runs = await provider.OpenAsync(Runs.Schema);                       // checks the layout, changes nothing
 var latest = await runs.FirstAsync(Runs.ByPipelineNumber.Equal(pipelineId).Descending());
 var page = await runs.QueryAsync(Runs.ByPipelineNumber.Equal(pipelineId).Descending(), new(0, 50));
 var done = await runs.MutateAsync(id, r => r with { Status = RunStatus.Succeeded });
 var gone = await runs.DeleteWhereAsync(Runs.ByCreated.Query().Below(now.AddDays(-90)));
 ```
 
-A throwaway project compiled this sample against the interface to check the shape. That includes the
-conditional mutation `r => r.IsActive ? r with { … } : new ResultProblem("…")`.
+A throwaway project, kept out of the PR, compiled this sample against the interface to check the shape. It
+covered the conditional mutation `r => r.IsActive ? r with { … } : new ResultProblem("…")` and codec-free
+declarations. It was also published with Native AOT, without warnings, and run. The inferred codecs for
+`Id<T>` and enums round-tripped, and the fingerprints ignored whitespace changes.
 
 ## 3. Member by member
 
@@ -148,8 +178,8 @@ transaction between chunks.
 
 ## 4. Indexes: declared, computed in C#, stored as columns
 
-An index is declared once, in the schema, as a name, a version, a selector, a codec, and optionally `unique` and
-`includeWhen`:
+An index is declared once, in the schema, as a name and a selector. Optionally it has `unique`, `includeWhen`, a
+codec (inferred for built-in key types) and a manual version (a fingerprint otherwise):
 
 - `EntityIndex<T, TKey>`: equality. Matches come in id order.
 - `OrderedIndex<T, TKey, TSort>`: an equality prefix plus a sort key, with ranges and direction. Ties on the sort
@@ -179,11 +209,42 @@ index is added or changed, and that #96's database-side updates can't touch inde
 them.
 
 **Keys are typed in C# and scalar in storage.** `IndexKeyCodec<TKey>` maps a key to one or more `IndexValue`s
-(Int64, Double, String, Guid or Boolean), the types every backend stores natively. Built-ins cover `string`,
-`int`, `long`, `double`, `bool`, `Guid`, `DateTimeOffset` (UTC ticks), `Id` and `Id<T>` (GUID), and enums.
-Enums are stored **by name**, so renumbering members can't silently corrupt stored keys. `Composite(a, b)`
-covers multi-column keys such as `(PipelineId, Status)`. The id itself is encoded through a codec on the
-schema, so no reflection is needed anywhere.
+(Int64, Double, String, Guid or Boolean), the types every backend stores natively.
+
+- **Codecs are optional.** A missing one resolves to `IndexKeyCodec<TKey>.Default`, once per key type, through a
+  static generic cache:
+  - **Primitives:** `string`, `bool`, `Guid`, `byte`, `short`, `int`, `long`, `uint`, `float`, `double`,
+    `DateTimeOffset` and `DateTime` (UTC ticks), and `Id`. Each is found by a `typeof(TKey) == typeof(…)`
+    comparison, which AOT folds per instantiation.
+  - **`Id<T>`:** recognised by its generic type definition and encoded by reinterpreting its 16 bytes as the GUID
+    it wraps (`Unsafe.As`), with no member reflection.
+  - **Enums:** stored **by name**, so renumbering members can't silently corrupt stored keys.
+  - **Tuples:** registered by the Stores source generator. A tuple's element codecs can't be reached from an
+    unconstrained `TKey` without `MakeGenericMethod`, which AOT forbids. The generator emits a
+    `[ModuleInitializer]` that calls `IndexKeyCodecs.Register(IndexKeyCodecs.Composite<A, B>())` for each tuple key
+    an index declares, and reports a compile-time error for a key type it can't infer. Until the generator lands,
+    that one line is written by hand.
+  - **Custom key types:** pass a codec, or register one.
+  - **Checked under Native AOT:** the sample above was published with `IsAotCompatible` and
+    `TreatWarningsAsErrors` without warnings.
+- **The id** is encoded through the schema's id codec, inferred the same way.
+
+**Index versions are fingerprints.** Each selector parameter carries a `[CallerArgumentExpression]` companion, so
+the compiler passes the selector's source text (`r => r.Status`) into the index.
+
+- `EntityIndex.Fingerprint` is 8 hex characters of a SHA-256 over the whitespace-normalised selector, sort and
+  filter text, the column kinds and uniqueness.
+- Editing a selector therefore makes a new index version by itself. Reformatting doesn't.
+- A manual `version:` pins the fingerprint as an override, for a refactor that keeps the meaning. Raising it
+  forces a rebuild.
+- The fingerprint is part of the storage names: `ix_<name>_<fingerprint>_k0`, at most 47 characters, under
+  PostgreSQL's 63-byte limit. Two versions of an index are two sets of columns, and old and new code never
+  overwrite each other's (§11.4).
+- **The limit:** the text is `r => r.IsActive`, not the body of `IsActive`. A change inside a member the selector
+  calls is invisible to the fingerprint. The schema manager's sampled verification (§11.3) catches it.
+- Oliver asked for a source generator here. A generator could hash the bodies of referenced members too.
+  `CallerArgumentExpression` gets most of the value with no generator, works in this PR already, and the
+  generator stays as an extension (open question).
 
 **Order is the same on every backend.** Strings compare by code point (SQLite `BINARY`, PostgreSQL
 `COLLATE "C"`, MongoDB's simple collation), numbers numerically and booleans false-first. GUID order differs
@@ -192,13 +253,13 @@ stable on every backend, though the order of tied rows differs between backends.
 
 **Partial indexes** (`includeWhen`) are how a store keeps "the open ones" cheap without holding them in memory:
 an index of active attempts holds only active attempts. They map to SQLite and PostgreSQL partial indexes
-(`WHERE ix_active_k0 IS NOT NULL`) and to MongoDB `partialFilterExpression`. A nullable sort key such as
+(`WHERE ix_active_<fp>_k0 IS NOT NULL`) and to MongoDB `partialFilterExpression`. A nullable sort key such as
 `RetryAt` is handled the same way: `includeWhen: p => p.RetryAt is not null`.
 
 ### How each backend answers each query
 
-Table `runs`: `id`, `version`, `data`, plus `ix_<index>_k<n>` for key columns and `ix_<index>_s<n>` for sort
-columns.
+Table `runs`: `id`, `version`, `sg` (schema generation, §11.4), `data`, plus `ix_<index>_<fp>_k<n>` for key
+columns and `ix_<index>_<fp>_s<n>` for sort columns. The table below shortens `ix_a_<fp>_k0` to `ix_a_k0`.
 
 | Query | SQLite | PostgreSQL | MongoDB | In-memory |
 |---|---|---|---|---|
@@ -214,22 +275,33 @@ columns.
 
 ## 5. Storage layout per backend
 
+Each backend package holds three things next to each other:
+- the store provider, which reads, writes and queries
+- the schema manager (§11)
+- one internal naming class that both use for table, column, collection and index names, so they can't
+  disagree.
+
+The store never issues DDL.
+
 - **SQLite** (`Microsoft.Data.Sqlite`, raw ADO.NET):
-  - The table is `<name>[__<segment>]` with `id BLOB/TEXT PRIMARY KEY, version INTEGER NOT NULL, data BLOB NOT
-    NULL`, plus the index columns. It is an ordinary rowid table, not `WITHOUT ROWID`, because rows carry large
+  - The table is `<name>[__<segment>]` with `id BLOB/TEXT PRIMARY KEY, version INTEGER NOT NULL, sg INTEGER NOT
+    NULL, data BLOB NOT NULL`, plus the index columns. It is an ordinary rowid table, not `WITHOUT ROWID`, because rows carry large
     JSON and the spike measured `WITHOUT ROWID` several times slower for those reads (3-19x).
   - `data` holds UTF-8 JSON. SQLite's binary JSONB is an option if #96 needs `json_*` functions.
   - WAL mode with `synchronous=NORMAL`.
   - One write connection guarded by a `SemaphoreSlim` (SQLite has a single writer anyway) and a small pool of
     read connections.
-  - A `__olve_store_meta` table records each store's indexes and versions.
+  - The meta tables of §11.4 (`__olve_store_indexes`, `__olve_store_generations`, `__olve_store_instances`)
+    live in the same file. They are the same on every backend, so one instance on SQLite is the multi-instance
+    protocol with one live instance.
 - **PostgreSQL** (Npgsql through `NpgsqlSlimDataSourceBuilder`, which is AOT-capable): the same table shape with
   `id uuid/text`, `version bigint` and `data jsonb`. `jsonb` costs a parse on write but makes the data queryable
   for #96 and by hand. Plain `json` or `bytea` would be cheaper if #96 doesn't need it (open question). Index
   columns are typed and carry `COLLATE "C"` for strings. Writes use `INSERT … ON CONFLICT … RETURNING` and
   `unnest()` arrays for batches.
-- **MongoDB** (MongoDB.Driver): one collection per store and segment. Documents are
-  `{ _id, v, ix: { <index>: { k: […], s: […] } }, d: <entity> }`. Section 10 covers how `d` is written.
+- **MongoDB** (client decided at stage 3, §10): one collection per store and segment. Documents are
+  `{ _id, v, sg, ix: { <index>_<fp>: { k: […], s: […] } }, d: <entity> }`. Section 10 covers how `d` is written.
+  The meta records are collections (`__olve_store_indexes`, …).
 - **In-memory**: a new class, not today's `EntityStore`, because it must honour the same contract: versions,
   unique indexes and `Slice` order.
   - Entities are kept as **objects**, not JSON, so reads allocate nothing. The JSON contract still runs in the
@@ -237,6 +309,9 @@ columns.
   - Index structures are maintained under one write lock per store. The lock covers only the
     compare-and-write, never the `MutateAsync` delegate (section 6).
   - Reads are lock-free over immutable snapshots, in line with #86.
+  - Its schema manager registers the schema in the provider's catalogue and builds the index structures, so the
+    same "apply, then open" order holds there too. Nothing persists, so every index is ready as soon as it is
+    applied.
 
 ## 6. Writes, optimistic concurrency, batches
 
@@ -289,8 +364,16 @@ Every row has a `version` (int64, 1 on insert, +1 per committed change).
   so a consumer keeps the highest version per id. It restarts after a delete and re-add.
   A store-wide sequence (a change-feed cursor, "changes since N") would be stronger, but it costs a hot counter on
   MongoDB. It is an open question.
-- **In-process only.** Cross-process change events (Postgres `LISTEN/NOTIFY`, Mongo change streams) are out of
-  scope, as #95 says. Pipelines runs one replica.
+- **In-process only in v1**, as #95 says. Pipelines runs one replica. With several instances (§11.4), each sees
+  only its own writes. A cross-instance feed can be added later without changing `Changed` or any member of the
+  store. It would be a separate opt-in interface on the provider, e.g. `IEntityChangeFeed<T, TId>` with
+  `ReadSinceAsync(position)` and `WatchAsync(position)`, implemented per backend:
+  - **PostgreSQL:** `LISTEN/NOTIFY` as the wake-up signal, with the rows read from the table.
+  - **MongoDB:** change streams, which need a replica set (the test chart runs a single-node one, §13).
+  - **Any backend:** polling a store-wide sequence column (open question 3), with tombstones for deletes.
+
+  None of these needs a table rewrite if stage 1 or 2 already adds the sequence column. That is part of open
+  question 3.
 
 ## 8. Paging and streaming
 
@@ -343,35 +426,167 @@ interface. The trade-off of A is that a cross-segment query is the app's job.
 - **Per backend:**
   - **In-memory and SQLite:** AOT-safe. `Microsoft.Data.Sqlite` works under Native AOT.
   - **PostgreSQL:** AOT-safe through `NpgsqlSlimDataSourceBuilder`.
-  - **MongoDB:** outside the AOT guarantee. MongoDB.Driver is not trim- or AOT-annotated. CSHARP-4840, the
-    tracking ticket for trimming support, is open, and the older AOT ticket CSHARP-4201 was closed Won't Fix.
-    The Mongo backend would avoid the reflection serializer by building documents itself: `d` written either as
-    a `RawBsonDocument` converted from the System.Text.Json output (queryable by hand, extra conversion cost) or
-    as BinData of the UTF-8 JSON (fastest, opaque). Even so, the driver itself carries AOT warnings, so the Mongo
-    backend is documented as JIT-only until the driver supports AOT. Pipelines, the AOT consumer, uses SQLite.
+  - **MongoDB: the client is decided at the start of stage 3.** The official MongoDB.Driver is not trim- or
+    AOT-annotated: CSHARP-4840, the tracking ticket for trimming support, is open, and the older AOT ticket
+    CSHARP-4201 was closed Won't Fix. That leaves two choices:
+    - **The official driver:** the Mongo backend is JIT-only. It is mature and has everything.
+    - **Our own small client:** Oliver is fine with writing one. It would be AOT-safe and cover only what the
+      store and schema manager use:
+      - the OP_MSG wire protocol, and BSON reading and writing
+      - SCRAM-SHA-256 authentication, TLS and connection pooling
+      - the `hello` handshake and server selection
+      - cursors (`getMore`, `killCursors`) and retryable writes
+      - later: sessions (for #96's transactions) and change streams (for a cross-instance feed)
+
+      It needs its own wire-level contract tests against the real server. With our own client, real BSON
+      converted from System.Text.Json output is AOT-safe, and that changes the answer to open question 7, which
+      is revisited at stage 3.
 - `IsAotCompatible` stays on for `Olve.Utilities`, and the interface files build clean under it.
 
-## 11. Schema and index migration
+## 11. Schema management
 
-`OpenAsync` brings storage in line with the schema before returning. It uses the meta table of
-`(store, segment, index, version, columns)`:
+### 11.1 The split
 
-- **A new store:** `CREATE TABLE`, the index columns and the database indexes.
-- **A new index, or an index whose `Version` rose:**
-  1. Add the columns (nullable).
-  2. **Backfill** by streaming the rows in keyset chunks of about 1000, computing entries with the selector and
-     writing the columns, one transaction per chunk.
-  3. Create the database index (`CONCURRENTLY` on PostgreSQL), then record the version.
-  Writes during the backfill already fill the new columns. The store is usable once the backfill finishes, so
-  startup waits for it. For Pipelines-sized tables that takes seconds.
-- **A removed index:** drop the database index and the columns.
-- **A changed codec** (column kinds) is treated as a version change.
-- **Selectors can't be compared between runs.** A selector that changes meaning without a version bump leaves
-  stale columns, and nothing can detect that automatically. The rule is "raise `Version`". A
-  `VerifyIndexAsync(index, sample)` helper that recomputes a sample and reports mismatches could catch mistakes
-  in tests (open question).
-- **Changes to the entity's JSON** (a new property, a renamed one) are the JSON contract's business:
-  tolerant reading, defaults. They are not store migrations.
+The store does reads, writes and queries against a layout that already exists. It never creates a table, adds
+or drops an index column, or backfills. A separate component per backend, the **schema manager**
+(`IEntityStoreSchemaManager`), owns the layout:
+
+- it tracks which index versions each store has in the database
+- it creates stores, adds index columns and database indexes, and backfills them
+- it catches up and marks indexes ready
+- it verifies stored values against the selectors
+- it drops what no live instance declares
+
+`IAsyncEntityStoreProvider.OpenAsync` only **checks**. The store must exist and every declared index version must
+be at least `Building`.
+
+| `OpenAsync` finds | Default (`WhenAbsent = Fail`) | `WhenAbsent = Wait` |
+|---|---|---|
+| store or a declared index **Absent** | throws `StoreSchemaNotReadyException`, naming each missing index version and saying to run the schema manager | waits until a manager creates it, up to `WaitTimeout`, then throws |
+| a declared index **Building** | opens; writes maintain it; queries on it throw `IndexNotReadyException` | the same, unless `RequireReady` |
+| all **Ready** | opens | opens |
+
+"Wait" waits for Absent to become Building, not for Ready. During a rolling deploy an index only becomes ready
+after the new instances are up and writing it (§11.4), so waiting for Ready at open would deadlock. `RequireReady`
+exists for the single-instance case, where the manager ran first.
+
+**Queries on a not-ready index throw**, rather than returning a `Result`. A not-ready index is a deployment
+state, not a domain outcome. Keeping it out of the return types keeps every query signature plain. The message
+says which index version, its state and the blocker, e.g. "1 live instance does not write it yet" (open
+question).
+
+### 11.2 Where the manager runs
+
+It runs **in the app's own binary**, because backfill and verification need the app's selectors and JSON
+contract. No generic tool can compute them.
+
+- **The schema list:** the app hands its schemas to the manager as `StoreTarget`s, one list over the non-generic
+  `IEntitySchema`. The manager reaches the typed schema through `schema.Accept(visitor)` →
+  `Visit<T, TId>(EntitySchema<T, TId>)`, never through `MakeGenericMethod`.
+- **Three ways to run it:**
+  - **At startup**, before the stores open (`ApplyAsync`, then `OpenAsync`). This is Pipelines' case. SQLite has to
+    migrate this way or in an init container: its file is on a volume pinned to one node, so a pipeline step
+    elsewhere can't reach it.
+  - **As a migrate command of the app's CLI** (`app migrate-stores`), run by hand or as a job.
+  - **As a pipeline step before deploy** that runs that command with the new image against the database
+    (PostgreSQL, MongoDB), followed by a post-deploy `ReconcileAsync`. An instance can also call
+    `ReconcileAsync` periodically in the background: it is cheap when there is nothing to do.
+
+### 11.3 What `ApplyAsync`, `ReconcileAsync` and `VerifyAsync` do
+
+All of them take the migration lock (§11.4) and are idempotent: a rerun continues where the last one stopped.
+`PlanAsync` lists the steps without taking them, and `GetStatusAsync` reads the state.
+
+- **`ApplyAsync` (expand):**
+  1. Create missing stores and their meta records.
+  2. Record a schema generation for each declared set of index versions.
+  3. Add the columns and database index of each declared index version that is absent. It becomes `Building`.
+     PostgreSQL uses `CREATE INDEX CONCURRENTLY`.
+  4. **Backfill** in keyset chunks of `ChunkSize` rows, one transaction per chunk. Each row is deserialized with
+     the schema's `JsonTypeInfo`, `index.TryGetEntry` computes its entry, and only the index columns are written.
+     A backfill bumps neither `version` nor `sg`, and fires no events.
+  5. Verify a sample of ready indexes, then run `ReconcileAsync`.
+- **`ReconcileAsync`:**
+  - A `Building` index that every live instance writes gets its **catch-up**: rows whose `sg` is a generation
+    lacking the index are recomputed (`WHERE sg IN (…)`, on an index over `sg`). Then it is marked `Ready`.
+  - An index some live instance no longer declares becomes `Retiring`.
+  - A `Retiring` index that no live instance declares is dropped, when `DropRetired` is set.
+- **`VerifyAsync`** (also run by `ApplyAsync`, `VerifySampleSize`, default 100 rows per index):
+  1. Pick rows by seeking from random ids (`WHERE id >= ? ORDER BY id LIMIT 1`, repeated; Mongo `$sample`),
+     never with `ORDER BY random()`, which is a full scan.
+  2. Recompute each row's entry and compare it with the stored columns.
+  3. On a mismatch, act per `OnDrift`: `Fail` (default, naming the index and example ids), `Rebuild` (recompute
+     every row) or `Report`.
+
+  This is the backstop for selector drift the fingerprint can't see (§4).
+- **Unique indexes:** the database's unique index exists from the moment the columns do. Uniqueness is guaranteed
+  only from `Ready`, because rows written by old instances have no values until catch-up. A duplicate found
+  during backfill or catch-up leaves the index `Building`, with the colliding keys in `Blocker`.
+- **Changes to the entity's JSON** (a new property, a renamed one) are the JSON contract's business: tolerant
+  reading, defaults. They are not schema-manager work.
+
+### 11.4 Multiple instances (PostgreSQL and MongoDB; the same records everywhere)
+
+Several app instances can share one PostgreSQL or MongoDB database. A new index has to become ready without a
+moment where queries give wrong answers.
+
+- **The migration lock.** Every mutating manager call takes it, so two managers (two instances starting, or a job
+  and an instance) queue instead of racing:
+  - PostgreSQL: `pg_advisory_lock` on a hash of the database and store.
+  - MongoDB: a lock document taken with `findOneAndUpdate`, holding an owner and an expiry that the holder
+    renews, so a dead holder's lease lapses.
+  - SQLite: a write transaction on the meta table.
+- **Meta records,** identical on every backend:
+
+  | Record | Holds |
+  |---|---|
+  | `__olve_store_indexes` | per store, segment and index version: name, fingerprint, columns, state, blocker, backfill progress |
+  | `__olve_store_generations` | per store: generation number → the set of index versions it writes |
+  | `__olve_store_instances` | per instance and store: instance id, generation, `heartbeat_at` |
+
+- **Instances register.** `OpenAsync` records the instance's generation, which is the set of index versions its
+  code declares. The provider renews `heartbeat_at` every 10 s. An instance is live while its heartbeat is newer
+  than the lease, 30 s by default.
+  - Disposing the provider removes the instance's rows at once, so a normal restart doesn't wait for a lease.
+  - A crashed instance expires after the lease.
+  - Every row write stamps `sg` with the writer's generation.
+- **Expand: a new or changed index (version F)** becomes ready only after all of these:
+  1. The manager has added F's columns (`Building`).
+  2. Every live instance writes F. Instances whose code declares F have opened, and those that don't have stopped.
+  3. The backfill has finished.
+  4. A final catch-up has recomputed every row whose `sg` is a generation lacking F. That covers rows that old
+     instances wrote during the overlap.
+
+  Until then, queries on F throw `IndexNotReadyException`. Code that needs F to answer requests should ship one
+  release after the index itself, or accept failures on those requests during the overlap.
+- **Contract: a removed or changed index.** Old instances may still declare the old version and query it, while
+  new instances no longer write it. Its values go stale for rows the new code writes.
+  - The manager marks it `Retiring` as soon as a live instance's generation lacks it.
+  - Old instances refresh index states with their heartbeat and from then on throw `IndexNotReadyException`
+    instead of answering stale. There is a window of at most one heartbeat interval where an old instance can
+    still answer from stale values.
+  - The columns are dropped only when no live instance declares the version.
+  - The safe pattern is two deploys: stop querying the index, then remove its declaration (open question).
+- **Changed selectors are new versions.** Because the fingerprint is in the column names, old and new code fill
+  different columns during the overlap. A change is "expand F2, contract F1", never an in-place rewrite.
+- **The clock.** Heartbeats are written and judged with the app's `TimeProvider`. That keeps the protocol
+  testable without real time, at the cost of relying on instance clocks being roughly in sync. The lease of 3
+  heartbeat intervals tolerates seconds of skew. The alternative, the database's clock (`now()`, `$$NOW`), is
+  immune to skew but can't be faked in tests (open question).
+- **Change events stay in-process** (§7).
+
+This lands with stages 3 and 4. But the records, the `sg` column, versioned column names and the index states
+are in the format from stage 1 (in-memory) and stage 2 (SQLite), so the later stages add a lock and more live
+instances, not a table rewrite. A SQLite app with a CLI job against the same file already exercises two
+instances.
+
+### 11.5 Single instance: what Pipelines does
+
+1. At startup the app calls `ApplyAsync`.
+2. The previous process deregistered on shutdown. After a crash its lease of at most 30 s has to lapse first.
+3. The app is the only live instance, so backfill and catch-up run straight through, and every index is
+   `Ready` before `OpenAsync`.
+4. For Pipelines-sized tables this takes seconds.
 
 ## 12. Performance expectations
 
@@ -426,8 +641,27 @@ exactly once: each backend is a different configuration, and nothing runs twice 
   the pass
 - events fire after commit, once per call, with the right `Before`/`After`/`Version`, and never for a no-op or a
   failure
-- migration: add an index to a populated store and reopen (backfilled), raise a version (recomputed), remove an
-  index (dropped)
+- the store never changes the layout: `OpenAsync` on an absent store or index throws
+  `StoreSchemaNotReadyException` with its message asserted, and under `Wait` it opens once a manager applies.
+  A query on a `Building` index throws `IndexNotReadyException`.
+- schema manager, a contract suite of its own run against every backend's manager:
+  - **Lifecycle:** add an index to a populated store and apply (backfilled, `Ready`). Edit a selector, which
+    makes a new fingerprint, new columns and the old version retiring, then dropped. Remove an index.
+  - **Plan:** `PlanAsync` lists exactly the steps `ApplyAsync` then takes.
+  - **Drift:** a selector whose meaning changed without a new fingerprint is found by `VerifyAsync`, and each
+    `DriftAction` behaves as stated.
+  - **Unique indexes:** duplicates found during backfill block readiness and are named.
+  - **Multiple instances, simulated with two providers on one database,** each with its own instance id and a
+    shared fake `TimeProvider`:
+    - the new index stays `Building` while the "old" instance is live
+    - rows it wrote are caught up
+    - it becomes `Ready` after the old instance deregisters, or after its lease lapses when the fake clock is
+      advanced
+    - the retiring index throws on the old instance after its refresh
+    - columns are dropped only when no instance declares them
+    - two concurrent `ApplyAsync` calls queue on the lock and finish with one result
+
+    No real time is used anywhere.
 - a restart round trip: close, reopen and read back. For in-memory this is skipped with an explicit reason, since
   there is nothing to persist.
 - the JSON contract: entities round-trip through the source-generated `JsonTypeInfo`
@@ -482,10 +716,10 @@ change it.
 
 | Stage | Ships | Contract suite and infrastructure |
 |---|---|---|
-| **1. In-memory** | the interface (`Olve.Utilities`, `Stores.Async`); `InMemoryEntityStoreProvider`; the abstract contract suite as a test library; README section and snippets; DocFX; skill update; release | the suite runs against in-memory in normal CI (Ubuntu + Windows). The suite is written whole here, every section of §13, with migration and restart tests marked as not applicable to in-memory |
-| **2. SQLite** | a new package `Olve.Utilities.Stores.Sqlite` (Microsoft.Data.Sqlite, AOT-checked by an AOT smoke project like `Olve.TypeSpec.AotSmoke`); migrations; BenchmarkDotNet suite (single ops, batches, queries, backfill; computed columns vs generated columns confirmed in C#); docs; release. Pipelines can adopt it here | the suite runs against SQLite in normal CI, all tests including migration and restart; temp files per test class |
-| **3. MongoDB** | `Olve.Utilities.Stores.MongoDb` (documented as JIT-only); the first `.pipelines/` for Olve.Utilities with the test-database chart (MongoDB) and the CI step; docs; release | the suite runs against MongoDB in the pipeline's CI step against the shared pool; in-memory and SQLite stay where they are, so no test runs twice |
-| **4. PostgreSQL** | `Olve.Utilities.Stores.PostgreSql` (Npgsql slim data source, AOT-checked); PostgreSQL added to the chart; docs; release | the suite runs against PostgreSQL in the same CI step |
+| **1. In-memory** | the interface and the schema-manager interface (`Olve.Utilities`, `Stores.Async`); `InMemoryEntityStoreProvider` and `InMemorySchemaManager`; the Stores source generator (tuple codec registration and a diagnostic for key types with no codec; optionally deeper fingerprints, open question); both contract suites as a test library; README section and snippets; DocFX; skill update; release | both suites run against in-memory in normal CI (Ubuntu + Windows). They are written whole here, every section of §13, with restart and persistence tests marked not applicable to in-memory. The multi-instance tests run here too, on two in-memory providers sharing a catalogue |
+| **2. SQLite** | `Olve.Utilities.Stores.Sqlite`: provider and schema manager side by side (Microsoft.Data.Sqlite, AOT-checked by an AOT smoke project like `Olve.TypeSpec.AotSmoke`). The meta records, `sg` stamps and versioned column names in their final format; the instance registry with heartbeats, used by an app plus a CLI job on one file; a migrate-command example. BenchmarkDotNet suite (single ops, batches, queries, backfill, computed vs generated columns in C#); docs; release. Pipelines can adopt it here | both suites run against SQLite in normal CI, all tests including migration, multi-instance and restart; temp files per test class |
+| **3. MongoDB** | first, the client decision (official driver, JIT-only, or our own AOT-safe client, §10). Then `Olve.Utilities.Stores.MongoDb` with its schema manager and the lock document; the first `.pipelines/` for Olve.Utilities with the test-database chart (MongoDB as a single-node replica set) and the CI step; docs; release | both suites run against MongoDB in the pipeline's CI step against the shared pool; a client of our own also gets wire-level tests there. In-memory and SQLite stay where they are, so no test runs twice |
+| **4. PostgreSQL** | `Olve.Utilities.Stores.PostgreSql`: provider and schema manager (Npgsql slim data source, AOT-checked, advisory lock, `CREATE INDEX CONCURRENTLY`); PostgreSQL added to the chart; docs; release | both suites run against PostgreSQL in the same CI step |
 
 Multi-targeting `net10.0;net11.0` belongs in stage 1 or 2, whichever comes first after Oliver agrees. The .NET 11
 SDK (11.0.101) is on this machine. Runtime async is a .NET 11 runtime feature turned on per target, and the
@@ -506,6 +740,7 @@ SDK (11.0.101) is on this machine. Runtime async is a .NET 11 runtime feature tu
   - `FirstAsync`, `CountAsync`, `StreamAsync`, `DistinctKeysAsync` and `DeleteWhereAsync` are added for the
     shapes in section 1.
   - `Changed` is the repo's `Event<T>` instead of `IObservable`.
+  - Schema changes are a separate schema manager. #95 had none: migration was implied in opening.
   - Batches return per-entity results in input order.
 - **#96 (v2)** adds database-side updates, transactions and named operations on top. Two notes for it:
   - Index columns computed in C# mean declarative updates must either leave indexed fields alone or have the
@@ -532,10 +767,27 @@ SDK (11.0.101) is on this machine. Runtime async is a .NET 11 runtime feature tu
 6. **The in-memory backend.** Should it store objects (zero-copy reads), as proposed, or serialize on write so
    it behaves exactly like the databases (catching mutable entities and JSON-contract bugs, at an allocation
    cost)?
-7. **MongoDB document shape.** BinData JSON (fast, opaque) or real BSON converted from System.Text.Json output
-   (queryable in tools, slower). Is it acceptable that the Mongo backend stays JIT-only while the driver lacks
-   AOT support?
+7. **MongoDB document shape and client.** This is revisited at the start of stage 3, together with the client
+   decision. With our own AOT-safe client, real BSON converted from System.Text.Json output is AOT-safe and
+   queryable in tools, and it is the likely answer. With the official driver, it is BinData JSON or BSON, either
+   way JIT-only.
 8. **PostgreSQL `data` column.** `jsonb` (queryable, needed for #96) or `bytea`/`json` (cheaper writes)?
 9. **Where it lives.** The interface goes in `Olve.Utilities` (`Olve.Utilities.Stores.Async`), and backends in
    separate `Olve.Utilities.Stores.*` packages. Should the interface instead move to its own package?
 10. **Proving ground.** #95's comment said ARM first, then Pipelines. Is Pipelines now first?
+
+New in revision 2:
+
+11. **Not-ready queries.** Throw `IndexNotReadyException`, as proposed, which keeps every query signature plain?
+    Or return a `Result` from every query method?
+12. **Fingerprint source.** Is `[CallerArgumentExpression]` enough? It works today and has no generator, but it
+    sees only the selector's text. The alternative is a source generator that also hashes the bodies of the
+    members a selector calls. Sampled verification backs up either.
+13. **Heartbeat clock.** Use the app's `TimeProvider`, as proposed: testable, and it relies on roughly synced
+    clocks. Or the database's clock: immune to skew, not fakeable in tests?
+14. **Removing an index.** Is "mark it retiring, old instances throw instead of answering stale after their next
+    heartbeat refresh, recommend removing in two deploys" acceptable? Or should the manager refuse to retire an
+    index until no live instance has queried it recently?
+15. **Tuple codecs.** Should they come from the source generator's module-initializer registration, as proposed?
+    Or from explicit factory overloads (`EntityIndexes.Create((Run r) => (r.A, r.B))`), which need no generator
+    but make a second way to declare an index?

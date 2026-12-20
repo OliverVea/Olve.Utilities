@@ -1,5 +1,5 @@
 using System.Collections.Immutable;
-using System.Text.RegularExpressions;
+using System.Runtime.CompilerServices;
 
 namespace Olve.Utilities.Stores.Async;
 
@@ -14,25 +14,30 @@ public sealed class OrderedView<T, TSort> : EntityIndex<T>
     private readonly Func<T, TSort> _sort;
 
     /// <summary>Declares an ordered view.</summary>
-    /// <param name="name">The index name; see <see cref="EntityIndex{T}.Name"/>.</param>
+    /// <param name="name">The index name; see <see cref="EntityIndex.Name"/>.</param>
     /// <param name="sort">Selects the sort key. Pure and cheap.</param>
-    /// <param name="sortCodec">Encodes the sort key.</param>
-    /// <param name="version">The selector version; see <see cref="EntityIndex{T}.Version"/>.</param>
+    /// <param name="sortCodec">Encodes the sort key; <see langword="null"/> uses the built-in default.</param>
     /// <param name="unique">Whether sort keys are unique.</param>
     /// <param name="includeWhen">
     /// Leaves out entities it rejects (e.g. only previews that are failing, so a nullable retry time is always set).
     /// </param>
+    /// <param name="version">A manual version that pins the fingerprint; see <see cref="EntityIndex.Fingerprint"/>.</param>
+    /// <param name="sortExpression">Filled in by the compiler; do not pass.</param>
+    /// <param name="filterExpression">Filled in by the compiler; do not pass.</param>
     public OrderedView(
         string name,
         Func<T, TSort> sort,
-        IndexKeyCodec<TSort> sortCodec,
-        int version = 1,
+        IndexKeyCodec<TSort>? sortCodec = null,
         bool unique = false,
-        Func<T, bool>? includeWhen = null)
-        : base(name, version, unique, [], sortCodec.Kinds, includeWhen)
+        Func<T, bool>? includeWhen = null,
+        int? version = null,
+        [CallerArgumentExpression(nameof(sort))] string sortExpression = "",
+        [CallerArgumentExpression(nameof(includeWhen))] string? filterExpression = null)
+        : base(name, version, unique, [], (sortCodec ?? IndexKeyCodec<TSort>.Default).Kinds, includeWhen, "",
+            sortExpression, filterExpression)
     {
         _sort = sort;
-        SortCodec = sortCodec;
+        SortCodec = sortCodec ?? IndexKeyCodec<TSort>.Default;
     }
 
     /// <summary>Encodes and decodes the sort key.</summary>

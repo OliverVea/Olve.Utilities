@@ -12,10 +12,19 @@ namespace Olve.Utilities.Stores.Async;
 /// </summary>
 /// <typeparam name="T">The entity type.</typeparam>
 /// <typeparam name="TId">The identifier type.</typeparam>
-public sealed class EntitySchema<T, TId>
+public sealed class EntitySchema<T, TId> : IEntitySchema
     where T : class, IHasId<TId>
     where TId : notnull
 {
+    /// <summary>Declares a schema whose id type has a <see cref="IndexKeyCodec{TKey}.Default"/>.</summary>
+    /// <param name="name">The store name; see the other constructor.</param>
+    /// <param name="json">The source-generated serialization contract of <typeparamref name="T"/>.</param>
+    /// <param name="indexes">The indexes, each with a name unique in this schema.</param>
+    public EntitySchema(string name, JsonTypeInfo<T> json, params ReadOnlySpan<EntityIndex<T>> indexes)
+        : this(name, json, IndexKeyCodec<TId>.Default, indexes)
+    {
+    }
+
     /// <summary>Declares a schema.</summary>
     /// <param name="name">
     /// The store name: lower-case letters, digits and '_', starting with a letter, at most 48 characters. It names
@@ -61,4 +70,13 @@ public sealed class EntitySchema<T, TId>
 
     /// <summary>The declared indexes.</summary>
     public ImmutableArray<EntityIndex<T>> Indexes { get; }
+
+    /// <inheritdoc />
+    ImmutableArray<EntityIndex> IEntitySchema.Indexes => [.. Indexes];
+
+    /// <inheritdoc />
+    public ImmutableArray<IndexValueKind> IdKinds => IdCodec.Kinds;
+
+    /// <inheritdoc />
+    public TResult Accept<TResult>(IEntitySchemaVisitor<TResult> visitor) => visitor.Visit(this);
 }

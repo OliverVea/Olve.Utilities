@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 
 namespace Olve.Utilities.Stores.Async;
 
@@ -13,26 +14,37 @@ public sealed class EntityIndex<T, TKey> : EntityIndex<T>, IKeyedIndex<T, TKey>
     private readonly Func<T, TKey> _key;
 
     /// <summary>Declares an equality index.</summary>
-    /// <param name="name">The index name; see <see cref="EntityIndex{T}.Name"/>.</param>
+    /// <param name="name">The index name; see <see cref="EntityIndex.Name"/>.</param>
     /// <param name="key">Selects the key. Pure and cheap: it runs on every write.</param>
-    /// <param name="keyCodec">Encodes the key.</param>
-    /// <param name="version">The selector version; see <see cref="EntityIndex{T}.Version"/>.</param>
-    /// <param name="unique">Whether keys are unique; see <see cref="EntityIndex{T}.IsUnique"/>.</param>
+    /// <param name="keyCodec">
+    /// Encodes the key; <see langword="null"/> uses <see cref="IndexKeyCodec{TKey}.Default"/>, which covers the
+    /// built-in key types.
+    /// </param>
+    /// <param name="unique">Whether keys are unique; see <see cref="EntityIndex.IsUnique"/>.</param>
     /// <param name="includeWhen">
     /// Leaves out entities it rejects, so the index holds only what is worth finding (e.g. only active attempts).
     /// Pure and cheap.
     /// </param>
+    /// <param name="version">
+    /// A manual version that pins the fingerprint; <see langword="null"/> (the default) derives it from the
+    /// selector source. See <see cref="EntityIndex.Fingerprint"/>.
+    /// </param>
+    /// <param name="keyExpression">Filled in by the compiler; do not pass.</param>
+    /// <param name="filterExpression">Filled in by the compiler; do not pass.</param>
     public EntityIndex(
         string name,
         Func<T, TKey> key,
-        IndexKeyCodec<TKey> keyCodec,
-        int version = 1,
+        IndexKeyCodec<TKey>? keyCodec = null,
         bool unique = false,
-        Func<T, bool>? includeWhen = null)
-        : base(name, version, unique, keyCodec.Kinds, [], includeWhen)
+        Func<T, bool>? includeWhen = null,
+        int? version = null,
+        [CallerArgumentExpression(nameof(key))] string keyExpression = "",
+        [CallerArgumentExpression(nameof(includeWhen))] string? filterExpression = null)
+        : base(name, version, unique, (keyCodec ?? IndexKeyCodec<TKey>.Default).Kinds, [], includeWhen,
+            keyExpression, null, filterExpression)
     {
         _key = key;
-        KeyCodec = keyCodec;
+        KeyCodec = keyCodec ?? IndexKeyCodec<TKey>.Default;
     }
 
     /// <inheritdoc />
