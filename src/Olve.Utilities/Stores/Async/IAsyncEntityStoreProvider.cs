@@ -10,8 +10,10 @@ namespace Olve.Utilities.Stores.Async;
 /// checks that the layout the code declares is there. The provider also registers this instance in the store's
 /// meta records, with the index versions it writes and its schema generation, and keeps a heartbeat there while
 /// it lives, so the schema manager knows when every live instance writes a new index and when no live instance
-/// declares an old one. Disposing it removes the registration at once (a crashed instance expires with its
-/// heartbeat).
+/// declares an old one. Disposing it removes the registration at once; a crashed instance expires with its
+/// heartbeat and the manager deletes its row. Each provider takes an optional stable instance id (e.g. the pod
+/// name, or a fixed name for a single replica): an instance that restarts under the same id replaces its own row
+/// instead of waiting for the old one to expire.
 /// </para>
 /// </summary>
 public interface IAsyncEntityStoreProvider : IAsyncDisposable

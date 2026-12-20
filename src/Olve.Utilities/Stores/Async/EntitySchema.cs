@@ -27,7 +27,8 @@ public sealed class EntitySchema<T, TId> : IEntitySchema
 
     /// <summary>Declares a schema.</summary>
     /// <param name="name">
-    /// The store name: lower-case letters, digits and '_', starting with a letter, at most 48 characters. It names
+    /// The store name: lower-case letters, digits and single '_' between them, starting with a letter, at most 40
+    /// characters. It names
     /// the table or collection, so renaming it starts an empty store.
     /// </param>
     /// <param name="json">The source-generated serialization contract of <typeparamref name="T"/>.</param>
@@ -39,10 +40,7 @@ public sealed class EntitySchema<T, TId> : IEntitySchema
         IndexKeyCodec<TId> idCodec,
         params ReadOnlySpan<EntityIndex<T>> indexes)
     {
-        if (!StoreNames.IsValid(name, 48))
-            throw new ArgumentException(
-                $"Store name '{name}' must be 1-48 characters of lower-case letters, digits and '_', starting with a letter.",
-                nameof(name));
+        StoreNames.Validate(name, 40, "Store", nameof(name));
         ArgumentNullException.ThrowIfNull(json);
         ArgumentNullException.ThrowIfNull(idCodec);
 

@@ -8,12 +8,13 @@ namespace Olve.Utilities.Stores.Async;
 /// </summary>
 public readonly record struct StoreSegment
 {
-    /// <summary>Names a segment: lower-case letters, digits and '_', starting with a letter, at most 32 characters.</summary>
+    /// <summary>
+    /// Names a segment: lower-case letters, digits and single '_' between them, starting with a letter, at most 32
+    /// characters. See <see cref="StoreNaming.TableName"/> for the physical name.
+    /// </summary>
     public StoreSegment(string name)
     {
-        if (!StoreNames.IsValid(name, 32))
-            throw new ArgumentException(
-                $"Segment name '{name}' must be 1-32 characters of lower-case letters, digits and '_', starting with a letter.", nameof(name));
+        StoreNames.Validate(name, 32, "Segment", nameof(name));
         Name = name;
     }
 

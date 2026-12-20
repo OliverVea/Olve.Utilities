@@ -27,21 +27,28 @@ public abstract class EntityIndex<T> : EntityIndex
         bool isUnique,
         ImmutableArray<IndexValueKind> keyKinds,
         ImmutableArray<IndexValueKind> sortKinds,
+        string keyCodecIdentity,
+        string? sortCodecIdentity,
         Func<T, bool>? includeWhen,
         string keyExpression,
         string? sortExpression,
         string? filterExpression)
-        : base(name, manualVersion, isUnique, keyKinds, sortKinds, includeWhen is not null,
-            keyExpression, sortExpression, includeWhen is null ? null : filterExpression)
+        : base(name, manualVersion, isUnique, keyKinds, sortKinds, keyCodecIdentity, sortCodecIdentity,
+            includeWhen is not null, keyExpression, sortExpression, includeWhen is null ? null : filterExpression)
     {
         _includeWhen = includeWhen;
     }
 
     /// <summary>
     /// Computes the entry <paramref name="entity"/> has in this index. Returns <see langword="false"/> when the
-    /// index's filter leaves the entity out. Stores call this on every write; schema managers on backfill and
-    /// verification.
+    /// entity is not in the index: the filter leaves it out, or its key or sort key is <see langword="null"/> (a
+    /// null key is never indexed, so a nullable key needs no filter). Stores call this on every write; schema
+    /// managers on backfill and verification.
     /// </summary>
+    /// <exception cref="ArgumentException">
+    /// A key can't be encoded (e.g. a NaN double). A store reports it as a failed write
+    /// (<see cref="InvalidIndexKeyProblem"/>); a schema manager as a blocker naming the row.
+    /// </exception>
     public bool TryGetEntry(T entity, out IndexKey key, out IndexKey sort)
     {
         if (_includeWhen is not null && !_includeWhen(entity))
@@ -51,10 +58,9 @@ public abstract class EntityIndex<T> : EntityIndex
             return false;
         }
 
-        (key, sort) = Compute(entity);
-        return true;
+        return TryCompute(entity, out key, out sort);
     }
 
-    /// <summary>Encodes the key and sort key of an entity the filter included.</summary>
-    private protected abstract (IndexKey Key, IndexKey Sort) Compute(T entity);
+    /// <summary>Encodes the key and sort key of an entity the filter included; false when one of them is null.</summary>
+    private protected abstract bool TryCompute(T entity, out IndexKey key, out IndexKey sort);
 }

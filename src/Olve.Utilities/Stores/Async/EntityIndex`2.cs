@@ -40,8 +40,8 @@ public sealed class EntityIndex<T, TKey> : EntityIndex<T>, IKeyedIndex<T, TKey>
         int? version = null,
         [CallerArgumentExpression(nameof(key))] string keyExpression = "",
         [CallerArgumentExpression(nameof(includeWhen))] string? filterExpression = null)
-        : base(name, version, unique, (keyCodec ?? IndexKeyCodec<TKey>.Default).Kinds, [], includeWhen,
-            keyExpression, null, filterExpression)
+        : base(name, version, unique, (keyCodec ?? IndexKeyCodec<TKey>.Default).Kinds, [],
+            (keyCodec ?? IndexKeyCodec<TKey>.Default).Identity, null, includeWhen, keyExpression, null, filterExpression)
     {
         _key = key;
         KeyCodec = keyCodec ?? IndexKeyCodec<TKey>.Default;
@@ -56,16 +56,34 @@ public sealed class EntityIndex<T, TKey> : EntityIndex<T>, IKeyedIndex<T, TKey>
     /// <summary>Matches the entities whose key is <paramref name="key"/>.</summary>
     public EntityQuery<T> Equal(TKey key) => new(this, [KeyCodec.Encode(key)]);
 
-    /// <summary>Matches the entities whose key is any of <paramref name="keys"/>.</summary>
+    /// <summary>
+    /// Matches the entities whose key is any of <paramref name="keys"/>, at most
+    /// <see cref="EntityQuery{T}.MaxKeys"/> of them.
+    /// </summary>
     public EntityQuery<T> In(params ReadOnlySpan<TKey> keys) => new(this, EncodeAll(KeyCodec, keys));
 
     /// <inheritdoc />
-    private protected override (IndexKey Key, IndexKey Sort) Compute(T entity) =>
-        (KeyCodec.Encode(_key(entity)), IndexKey.Empty);
+    private protected override bool TryCompute(T entity, out IndexKey key, out IndexKey sort)
+    {
+        sort = IndexKey.Empty;
+        var value = _key(entity);
+        if (value is null)
+        {
+            key = default;
+            return false;
+        }
+
+        key = KeyCodec.Encode(value);
+        return true;
+    }
 
     internal static ImmutableArray<IndexKey> EncodeAll<TAny>(IndexKeyCodec<TAny> codec, ReadOnlySpan<TAny> keys)
     {
         if (keys.IsEmpty) throw new ArgumentException("At least one key is required.", nameof(keys));
+        if (keys.Length > EntityQuery<int>.MaxKeys)
+            throw new ArgumentException(
+                $"At most {EntityQuery<int>.MaxKeys} keys per query, got {keys.Length}: split the set, or index a coarser key.",
+                nameof(keys));
 
         var builder = ImmutableArray.CreateBuilder<IndexKey>(keys.Length);
         foreach (var key in keys) builder.Add(codec.Encode(key));

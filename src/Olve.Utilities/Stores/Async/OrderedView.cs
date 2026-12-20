@@ -19,7 +19,8 @@ public sealed class OrderedView<T, TSort> : EntityIndex<T>
     /// <param name="sortCodec">Encodes the sort key; <see langword="null"/> uses the built-in default.</param>
     /// <param name="unique">Whether sort keys are unique.</param>
     /// <param name="includeWhen">
-    /// Leaves out entities it rejects (e.g. only previews that are failing, so a nullable retry time is always set).
+    /// Leaves out entities it rejects (e.g. only previews that are failing). A null sort key leaves the entity out by itself, so a nullable retry time
+    /// needs no filter.
     /// </param>
     /// <param name="version">A manual version that pins the fingerprint; see <see cref="EntityIndex.Fingerprint"/>.</param>
     /// <param name="sortExpression">Filled in by the compiler; do not pass.</param>
@@ -33,8 +34,8 @@ public sealed class OrderedView<T, TSort> : EntityIndex<T>
         int? version = null,
         [CallerArgumentExpression(nameof(sort))] string sortExpression = "",
         [CallerArgumentExpression(nameof(includeWhen))] string? filterExpression = null)
-        : base(name, version, unique, [], (sortCodec ?? IndexKeyCodec<TSort>.Default).Kinds, includeWhen, "",
-            sortExpression, filterExpression)
+        : base(name, version, unique, [], (sortCodec ?? IndexKeyCodec<TSort>.Default).Kinds, "",
+            (sortCodec ?? IndexKeyCodec<TSort>.Default).Identity, includeWhen, "", sortExpression, filterExpression)
     {
         _sort = sort;
         SortCodec = sortCodec ?? IndexKeyCodec<TSort>.Default;
@@ -47,6 +48,17 @@ public sealed class OrderedView<T, TSort> : EntityIndex<T>
     public OrderedQuery<T, TSort> Query() => new(new EntityQuery<T>(this, []), SortCodec);
 
     /// <inheritdoc />
-    private protected override (IndexKey Key, IndexKey Sort) Compute(T entity) =>
-        (IndexKey.Empty, SortCodec.Encode(_sort(entity)));
+    private protected override bool TryCompute(T entity, out IndexKey key, out IndexKey sort)
+    {
+        key = IndexKey.Empty;
+        var value = _sort(entity);
+        if (value is null)
+        {
+            sort = default;
+            return false;
+        }
+
+        sort = SortCodec.Encode(value);
+        return true;
+    }
 }

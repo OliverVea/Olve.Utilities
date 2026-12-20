@@ -7,79 +7,78 @@ namespace Olve.Utilities.Stores.Async;
 /// <summary>Built-in <see cref="IndexKeyCodec{TKey}"/>s for common key types, and composites of them.</summary>
 public static class IndexKeyCodecs
 {
-    /// <summary>Strings, ordered by code point.</summary>
+    /// <summary>Strings, ordered by Unicode code point on every backend.</summary>
     public static IndexKeyCodec<string> String { get; } =
-        Single(IndexValueKind.String, IndexValue.FromString, v => v.AsString);
+        Single("string", IndexValueKind.String, IndexValue.FromString, v => v.AsString);
 
     /// <summary>32-bit integers, stored as <see cref="IndexValueKind.Int64"/>.</summary>
     public static IndexKeyCodec<int> Int32 { get; } =
-        Single(IndexValueKind.Int64, v => IndexValue.FromInt64(v), v => checked((int)v.AsInt64));
+        Single("int64", IndexValueKind.Int64, v => IndexValue.FromInt64(v), v => checked((int)v.AsInt64));
 
     /// <summary>Bytes, stored as <see cref="IndexValueKind.Int64"/>.</summary>
     public static IndexKeyCodec<byte> Byte { get; } =
-        Single(IndexValueKind.Int64, v => IndexValue.FromInt64(v), v => checked((byte)v.AsInt64));
+        Single("int64", IndexValueKind.Int64, v => IndexValue.FromInt64(v), v => checked((byte)v.AsInt64));
 
     /// <summary>16-bit integers, stored as <see cref="IndexValueKind.Int64"/>.</summary>
     public static IndexKeyCodec<short> Int16 { get; } =
-        Single(IndexValueKind.Int64, v => IndexValue.FromInt64(v), v => checked((short)v.AsInt64));
+        Single("int64", IndexValueKind.Int64, v => IndexValue.FromInt64(v), v => checked((short)v.AsInt64));
 
     /// <summary>Unsigned 32-bit integers, stored as <see cref="IndexValueKind.Int64"/>.</summary>
     public static IndexKeyCodec<uint> UInt32 { get; } =
-        Single(IndexValueKind.Int64, v => IndexValue.FromInt64(v), v => checked((uint)v.AsInt64));
-
-    /// <summary>Floats, stored as <see cref="IndexValueKind.Double"/>.</summary>
-    public static IndexKeyCodec<float> Single32 { get; } =
-        Single(IndexValueKind.Double, v => IndexValue.FromDouble(v), v => (float)v.AsDouble);
-
-    /// <summary>
-    /// <see cref="System.DateTime"/>s as UTC ticks. A local time is converted to UTC; an unspecified one is taken
-    /// as UTC. A decoded value has <see cref="DateTimeKind.Utc"/>.
-    /// </summary>
-    public static IndexKeyCodec<DateTime> DateTime { get; } =
-        Single(IndexValueKind.Int64,
-            v => IndexValue.FromInt64((v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : v).Ticks),
-            v => new DateTime(v.AsInt64, DateTimeKind.Utc));
+        Single("int64", IndexValueKind.Int64, v => IndexValue.FromInt64(v), v => checked((uint)v.AsInt64));
 
     /// <summary>64-bit integers.</summary>
     public static IndexKeyCodec<long> Int64 { get; } =
-        Single(IndexValueKind.Int64, IndexValue.FromInt64, v => v.AsInt64);
+        Single("int64", IndexValueKind.Int64, IndexValue.FromInt64, v => v.AsInt64);
 
-    /// <summary>Doubles.</summary>
+    /// <summary>Floats, stored as <see cref="IndexValueKind.Double"/>. NaN can't be indexed.</summary>
+    public static IndexKeyCodec<float> Single32 { get; } =
+        Single("double", IndexValueKind.Double, v => IndexValue.FromDouble(v), v => (float)v.AsDouble);
+
+    /// <summary>Doubles. NaN can't be indexed, and -0.0 is stored as 0.0.</summary>
     public static IndexKeyCodec<double> Double { get; } =
-        Single(IndexValueKind.Double, IndexValue.FromDouble, v => v.AsDouble);
+        Single("double", IndexValueKind.Double, IndexValue.FromDouble, v => v.AsDouble);
 
     /// <summary>Booleans.</summary>
     public static IndexKeyCodec<bool> Boolean { get; } =
-        Single(IndexValueKind.Boolean, IndexValue.FromBoolean, v => v.AsBoolean);
+        Single("boolean", IndexValueKind.Boolean, IndexValue.FromBoolean, v => v.AsBoolean);
 
     /// <summary>GUIDs. Keys only: their order differs between backends.</summary>
     public static IndexKeyCodec<Guid> Guid { get; } =
-        Single(IndexValueKind.Guid, IndexValue.FromGuid, v => v.AsGuid);
+        Single("guid", IndexValueKind.Guid, IndexValue.FromGuid, v => v.AsGuid);
 
     /// <summary>
     /// Points in time as UTC ticks (<see cref="IndexValueKind.Int64"/>), ordered chronologically. The offset is
     /// not kept: a decoded value is in UTC.
     /// </summary>
     public static IndexKeyCodec<DateTimeOffset> DateTimeOffset { get; } =
-        Single(IndexValueKind.Int64, v => IndexValue.FromInt64(v.UtcTicks),
+        Single("utc-ticks", IndexValueKind.Int64, v => IndexValue.FromInt64(v.UtcTicks),
             v => new DateTimeOffset(v.AsInt64, TimeSpan.Zero));
+
+    /// <summary>
+    /// <see cref="System.DateTime"/>s as UTC ticks. A local time is converted to UTC; an unspecified one is taken
+    /// as UTC. A decoded value has <see cref="DateTimeKind.Utc"/>.
+    /// </summary>
+    public static IndexKeyCodec<DateTime> DateTime { get; } =
+        Single("utc-ticks", IndexValueKind.Int64,
+            v => IndexValue.FromInt64((v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : v).Ticks),
+            v => new DateTime(v.AsInt64, DateTimeKind.Utc));
 
     /// <summary><see cref="Id"/>s, as their GUID.</summary>
     public static IndexKeyCodec<Id> Id { get; } =
-        Single(IndexValueKind.Guid, v => IndexValue.FromGuid(v.Value), v => new Id(v.AsGuid));
+        Single("guid", IndexValueKind.Guid, v => IndexValue.FromGuid(v.Value), v => new Id(v.AsGuid));
 
     /// <summary><see cref="Id{T}"/>s, as their GUID.</summary>
     public static IndexKeyCodec<Id<T>> IdOf<T>() =>
-        Single(IndexValueKind.Guid, v => IndexValue.FromGuid(v.Value.Value), v => new Id<T>(new Id(v.AsGuid)));
+        Single("guid", IndexValueKind.Guid, v => IndexValue.FromGuid(v.Value.Value), v => new Id<T>(new Id(v.AsGuid)));
 
     /// <summary>
     /// Enum values, stored by name (<see cref="IndexValueKind.String"/>) so reordering or renumbering members does
-    /// not silently change stored keys. Renaming a member does: bump the index version.
+    /// not change stored keys. The identity lists the member names, so adding, removing or renaming a member gives
+    /// every index on the enum a new fingerprint and a rebuild, instead of stale names in the columns.
     /// </summary>
     public static IndexKeyCodec<TEnum> Enum<TEnum>()
-        where TEnum : struct, Enum =>
-        Single(IndexValueKind.String, v => IndexValue.FromString(v.ToString()),
-            v => System.Enum.Parse<TEnum>(v.AsString));
+        where TEnum : struct, Enum => new EnumNameCodec<TEnum>();
 
     /// <summary>A two-column key of two key types that have a <see cref="IndexKeyCodec{TKey}.Default"/>.</summary>
     public static IndexKeyCodec<(T1, T2)> Composite<T1, T2>() =>
@@ -91,11 +90,11 @@ public static class IndexKeyCodecs
 
     /// <summary>
     /// A single-column codec from an encode and a decode function, for an app's own key type (e.g. a typed
-    /// string id).
+    /// string id). <paramref name="identity"/> names the encoding; change it whenever the encoding changes.
     /// </summary>
     public static IndexKeyCodec<TKey> Single<TKey>(
-        IndexValueKind kind, Func<TKey, IndexValue> encode, Func<IndexValue, TKey> decode) =>
-        new SingleCodec<TKey>(kind, encode, decode);
+        string identity, IndexValueKind kind, Func<TKey, IndexValue> encode, Func<IndexValue, TKey> decode) =>
+        new SingleCodec<TKey>(identity, kind, encode, decode);
 
     /// <summary>
     /// Makes <paramref name="codec"/> the <see cref="IndexKeyCodec{TKey}.Default"/> for <typeparamref name="TKey"/>.
@@ -114,71 +113,161 @@ public static class IndexKeyCodecs
     }
 
     // One resolution per key type, by typeof comparisons the JIT and the AOT compiler fold per instantiation.
-    // Enums and Id<T> are recognised by their Type, then handled without reflection over members.
+    // Enums, Id<T>, ShortId<T> and Nullable<T> are recognised by their Type, then handled without reflection over
+    // members: by name for enums, by reinterpreting the same bytes for the id types.
     internal static class BuiltIn<TKey>
     {
-        public static readonly IndexKeyCodec<TKey>? Codec = Resolve();
+        public static readonly IndexKeyCodec<TKey>? Codec = (IndexKeyCodec<TKey>?)Resolve();
 
-        private static IndexKeyCodec<TKey>? Resolve()
+        private static object? Resolve()
         {
-            object? codec =
-                typeof(TKey) == typeof(string) ? String :
-                typeof(TKey) == typeof(bool) ? Boolean :
-                typeof(TKey) == typeof(Guid) ? Guid :
-                typeof(TKey) == typeof(byte) ? Byte :
-                typeof(TKey) == typeof(short) ? Int16 :
-                typeof(TKey) == typeof(int) ? Int32 :
-                typeof(TKey) == typeof(long) ? Int64 :
-                typeof(TKey) == typeof(uint) ? UInt32 :
-                typeof(TKey) == typeof(float) ? Single32 :
-                typeof(TKey) == typeof(double) ? Double :
-                typeof(TKey) == typeof(DateTimeOffset) ? DateTimeOffset :
-                typeof(TKey) == typeof(DateTime) ? DateTime :
-                typeof(TKey) == typeof(Id) ? Id :
-                typeof(TKey).IsEnum ? new EnumNameCodec<TKey>() :
-                typeof(TKey).IsGenericType && typeof(TKey).GetGenericTypeDefinition() == typeof(Id<>)
-                    ? new GuidLayoutCodec<TKey>()
-                    : null;
-            return (IndexKeyCodec<TKey>?)codec;
+            var type = typeof(TKey);
+            if (Nullable.GetUnderlyingType(type) is { } inner) return ResolveNullable(inner);
+
+            return
+                type == typeof(string) ? String :
+                type == typeof(bool) ? Boolean :
+                type == typeof(Guid) ? Guid :
+                type == typeof(byte) ? Byte :
+                type == typeof(short) ? Int16 :
+                type == typeof(int) ? Int32 :
+                type == typeof(long) ? Int64 :
+                type == typeof(uint) ? UInt32 :
+                type == typeof(float) ? Single32 :
+                type == typeof(double) ? Double :
+                type == typeof(DateTimeOffset) ? DateTimeOffset :
+                type == typeof(DateTime) ? DateTime :
+                type == typeof(Id) ? Id :
+                type.IsEnum ? new EnumNameCodec<TKey>() :
+                IsGeneric(type, typeof(Id<>)) ? new LayoutCodec<TKey, Guid>(Guid) :
+                IsGeneric(type, typeof(ShortId<>)) ? new LayoutCodec<TKey, uint>(UInt32) :
+                null;
         }
+
+        // TKey is Nullable<inner>. Nullable<X> has the same layout as Nullable<Y> when X and Y have the same size
+        // and alignment, so Nullable<Id<T>> is handled as Nullable<Guid>, and so on.
+        private static object? ResolveNullable(Type inner) =>
+            inner == typeof(bool) ? new NullableLayoutCodec<TKey, bool>(Boolean) :
+            inner == typeof(Guid) ? new NullableLayoutCodec<TKey, Guid>(Guid) :
+            inner == typeof(byte) ? new NullableLayoutCodec<TKey, byte>(Byte) :
+            inner == typeof(short) ? new NullableLayoutCodec<TKey, short>(Int16) :
+            inner == typeof(int) ? new NullableLayoutCodec<TKey, int>(Int32) :
+            inner == typeof(long) ? new NullableLayoutCodec<TKey, long>(Int64) :
+            inner == typeof(uint) ? new NullableLayoutCodec<TKey, uint>(UInt32) :
+            inner == typeof(float) ? new NullableLayoutCodec<TKey, float>(Single32) :
+            inner == typeof(double) ? new NullableLayoutCodec<TKey, double>(Double) :
+            inner == typeof(DateTimeOffset) ? new NullableLayoutCodec<TKey, DateTimeOffset>(DateTimeOffset) :
+            inner == typeof(DateTime) ? new NullableLayoutCodec<TKey, DateTime>(DateTime) :
+            inner == typeof(Id) || IsGeneric(inner, typeof(Id<>)) ? new NullableLayoutCodec<TKey, Guid>(Guid) :
+            IsGeneric(inner, typeof(ShortId<>)) ? new NullableLayoutCodec<TKey, uint>(UInt32) :
+            inner.IsEnum ? new NullableEnumNameCodec<TKey>(inner) :
+            null;
+
+        private static bool IsGeneric(Type type, Type definition) =>
+            type.IsGenericType && type.GetGenericTypeDefinition() == definition;
     }
+
+    private static string EnumIdentity(Type enumType) =>
+        $"enum-name:{enumType.FullName}({string.Join(',', System.Enum.GetNames(enumType))})";
 
     // Enums by name, for an enum type known only as TKey.
     private sealed class EnumNameCodec<TKey> : IndexKeyCodec<TKey>
     {
         public override ImmutableArray<IndexValueKind> Kinds { get; } = [IndexValueKind.String];
 
+        public override string Identity { get; } = EnumIdentity(typeof(TKey));
+
         public override IndexKey Encode(TKey key) => new(IndexValue.FromString(key!.ToString()!));
 
         public override TKey Decode(IndexKey key) => (TKey)System.Enum.Parse(typeof(TKey), key[0].AsString);
     }
 
-    // Id<T> is a struct holding an Id holding a Guid: the same 16 bytes, so it is reinterpreted, not reflected.
-    private sealed class GuidLayoutCodec<TKey> : IndexKeyCodec<TKey>
+    // Nullable enums by name: a non-null Nullable<TEnum> boxes to the enum, and unboxes back from it.
+    private sealed class NullableEnumNameCodec<TKey>(Type enumType) : IndexKeyCodec<TKey>
     {
-        public GuidLayoutCodec()
+        public override ImmutableArray<IndexValueKind> Kinds { get; } = [IndexValueKind.String];
+
+        public override string Identity { get; } = EnumIdentity(enumType);
+
+        public override IndexKey Encode(TKey key) =>
+            key is null
+                ? throw new ArgumentException("A null key is never indexed; it can't be queried.", nameof(key))
+                : new(IndexValue.FromString(key.ToString()!));
+
+        public override TKey Decode(IndexKey key) => (TKey)System.Enum.Parse(enumType, key[0].AsString);
+    }
+
+    // A type laid out exactly as TRaw (Id<T> is a struct holding an Id holding a Guid; ShortId<T> holds a uint):
+    // reinterpreted, not reflected. The size check guards against a layout change.
+    private sealed class LayoutCodec<TKey, TRaw> : IndexKeyCodec<TKey>
+        where TRaw : struct
+    {
+        private readonly IndexKeyCodec<TRaw> _raw;
+
+        public LayoutCodec(IndexKeyCodec<TRaw> raw)
         {
-            if (Unsafe.SizeOf<TKey>() != Unsafe.SizeOf<Guid>())
-                throw new NotSupportedException($"'{typeof(TKey)}' is not laid out as a Guid.");
+            if (Unsafe.SizeOf<TKey>() != Unsafe.SizeOf<TRaw>())
+                throw new NotSupportedException($"'{typeof(TKey)}' is not laid out as {typeof(TRaw)}.");
+            _raw = raw;
         }
 
-        public override ImmutableArray<IndexValueKind> Kinds { get; } = [IndexValueKind.Guid];
+        public override ImmutableArray<IndexValueKind> Kinds => _raw.Kinds;
 
-        public override IndexKey Encode(TKey key) => new(IndexValue.FromGuid(Unsafe.As<TKey, Guid>(ref key)));
+        public override string Identity => _raw.Identity;
+
+        public override IndexKey Encode(TKey key) => _raw.Encode(Unsafe.As<TKey, TRaw>(ref key));
 
         public override TKey Decode(IndexKey key)
         {
-            var guid = key[0].AsGuid;
-            return Unsafe.As<Guid, TKey>(ref guid);
+            var raw = _raw.Decode(key);
+            return Unsafe.As<TRaw, TKey>(ref raw);
+        }
+    }
+
+    // TKey is Nullable<X> with X laid out as TRaw, so TKey is laid out as Nullable<TRaw>.
+    private sealed class NullableLayoutCodec<TKey, TRaw> : IndexKeyCodec<TKey>
+        where TRaw : struct
+    {
+        private readonly IndexKeyCodec<TRaw> _raw;
+
+        public NullableLayoutCodec(IndexKeyCodec<TRaw> raw)
+        {
+            if (Unsafe.SizeOf<TKey>() != Unsafe.SizeOf<TRaw?>())
+                throw new NotSupportedException($"'{typeof(TKey)}' is not laid out as {typeof(TRaw?)}.");
+            _raw = raw;
+        }
+
+        public override ImmutableArray<IndexValueKind> Kinds => _raw.Kinds;
+
+        public override string Identity => _raw.Identity;
+
+        public override IndexKey Encode(TKey key)
+        {
+            var value = Unsafe.As<TKey, TRaw?>(ref key);
+            return value is { } present
+                ? _raw.Encode(present)
+                : throw new ArgumentException("A null key is never indexed; it can't be queried.", nameof(key));
+        }
+
+        public override TKey Decode(IndexKey key)
+        {
+            TRaw? value = _raw.Decode(key);
+            return Unsafe.As<TRaw?, TKey>(ref value);
         }
     }
 
     private sealed class SingleCodec<TKey>(
-        IndexValueKind kind, Func<TKey, IndexValue> encode, Func<IndexValue, TKey> decode) : IndexKeyCodec<TKey>
+        string identity, IndexValueKind kind, Func<TKey, IndexValue> encode, Func<IndexValue, TKey> decode)
+        : IndexKeyCodec<TKey>
     {
         public override ImmutableArray<IndexValueKind> Kinds { get; } = [kind];
 
-        public override IndexKey Encode(TKey key) => new(encode(key));
+        public override string Identity { get; } = identity;
+
+        public override IndexKey Encode(TKey key) =>
+            key is null
+                ? throw new ArgumentException("A null key is never indexed; it can't be queried.", nameof(key))
+                : new(encode(key));
 
         public override TKey Decode(IndexKey key) => decode(key[0]);
     }
@@ -188,11 +277,13 @@ public static class IndexKeyCodecs
     {
         public override ImmutableArray<IndexValueKind> Kinds { get; } = [.. first.Kinds, .. second.Kinds];
 
+        public override string Identity { get; } = $"({first.Identity},{second.Identity})";
+
         public override IndexKey Encode((T1, T2) key)
         {
             var a = first.Encode(key.Item1);
             var b = second.Encode(key.Item2);
-            Span<IndexValue> values = new IndexValue[a.Count + b.Count];
+            var values = new IndexValue[a.Count + b.Count];
             for (var i = 0; i < a.Count; i++) values[i] = a[i];
             for (var i = 0; i < b.Count; i++) values[a.Count + i] = b[i];
             return new IndexKey(values);
@@ -201,8 +292,8 @@ public static class IndexKeyCodecs
         public override (T1, T2) Decode(IndexKey key)
         {
             var split = first.Kinds.Length;
-            Span<IndexValue> a = new IndexValue[split];
-            Span<IndexValue> b = new IndexValue[key.Count - split];
+            var a = new IndexValue[split];
+            var b = new IndexValue[key.Count - split];
             for (var i = 0; i < a.Length; i++) a[i] = key[i];
             for (var i = 0; i < b.Length; i++) b[i] = key[split + i];
             return (first.Decode(new IndexKey(a)), second.Decode(new IndexKey(b)));

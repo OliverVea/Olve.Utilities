@@ -16,4 +16,10 @@ public sealed record StoreOpenOptions
     /// so requiring ready at open would deadlock. Turn it on for a single instance whose manager ran first.
     /// </summary>
     public bool RequireReady { get; init; }
+
+    /// <summary>
+    /// The deepest offset <see cref="IAsyncEntityStore{T,TId}.QueryAsync"/> accepts; deeper ones throw
+    /// <see cref="ArgumentOutOfRangeException"/>, because every database backend walks the skipped rows.
+    /// </summary>
+    public int MaxOffset { get; init; } = 10_000;
 }

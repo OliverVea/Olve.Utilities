@@ -4,7 +4,7 @@ namespace Olve.Utilities.Stores.Async;
 /// An encoded index key: one <see cref="IndexValue"/> per column, in column order. A single-column key is held
 /// inline; a composite key holds an array.
 /// </summary>
-public readonly struct IndexKey : IEquatable<IndexKey>
+public readonly struct IndexKey : IEquatable<IndexKey>, IComparable<IndexKey>
 {
     private readonly IndexValue _single;
     private readonly IndexValue[]? _values;
@@ -46,6 +46,19 @@ public readonly struct IndexKey : IEquatable<IndexKey>
             ? index == 0 && Count == 1 ? _single : throw new ArgumentOutOfRangeException(nameof(index))
             : _values[index];
 
+    /// <summary>Compares column by column in <see cref="IndexValue"/> order; a shorter key sorts first.</summary>
+    public int CompareTo(IndexKey other)
+    {
+        var length = Math.Min(Count, other.Count);
+        for (var i = 0; i < length; i++)
+        {
+            var c = this[i].CompareTo(other[i]);
+            if (c != 0) return c;
+        }
+
+        return Count.CompareTo(other.Count);
+    }
+
     /// <inheritdoc />
     public bool Equals(IndexKey other)
     {
@@ -74,4 +87,16 @@ public readonly struct IndexKey : IEquatable<IndexKey>
 
     /// <summary>Compares two keys for inequality.</summary>
     public static bool operator !=(IndexKey left, IndexKey right) => !left.Equals(right);
+
+    /// <summary>Whether <paramref name="left"/> sorts before <paramref name="right"/>.</summary>
+    public static bool operator <(IndexKey left, IndexKey right) => left.CompareTo(right) < 0;
+
+    /// <summary>Whether <paramref name="left"/> sorts after <paramref name="right"/>.</summary>
+    public static bool operator >(IndexKey left, IndexKey right) => left.CompareTo(right) > 0;
+
+    /// <summary>Whether <paramref name="left"/> sorts before or equal to <paramref name="right"/>.</summary>
+    public static bool operator <=(IndexKey left, IndexKey right) => left.CompareTo(right) <= 0;
+
+    /// <summary>Whether <paramref name="left"/> sorts after or equal to <paramref name="right"/>.</summary>
+    public static bool operator >=(IndexKey left, IndexKey right) => left.CompareTo(right) >= 0;
 }

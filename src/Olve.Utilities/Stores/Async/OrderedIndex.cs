@@ -43,7 +43,8 @@ public sealed class OrderedIndex<T, TKey, TSort> : EntityIndex<T>, IKeyedIndex<T
         [CallerArgumentExpression(nameof(sort))] string sortExpression = "",
         [CallerArgumentExpression(nameof(includeWhen))] string? filterExpression = null)
         : base(name, version, unique, (keyCodec ?? IndexKeyCodec<TKey>.Default).Kinds,
-            (sortCodec ?? IndexKeyCodec<TSort>.Default).Kinds, includeWhen, keyExpression, sortExpression,
+            (sortCodec ?? IndexKeyCodec<TSort>.Default).Kinds, (keyCodec ?? IndexKeyCodec<TKey>.Default).Identity,
+            (sortCodec ?? IndexKeyCodec<TSort>.Default).Identity, includeWhen, keyExpression, sortExpression,
             filterExpression)
     {
         _key = key;
@@ -72,6 +73,19 @@ public sealed class OrderedIndex<T, TKey, TSort> : EntityIndex<T>, IKeyedIndex<T
         new(new EntityQuery<T>(this, EntityIndex<T, TKey>.EncodeAll(KeyCodec, keys)), SortCodec);
 
     /// <inheritdoc />
-    private protected override (IndexKey Key, IndexKey Sort) Compute(T entity) =>
-        (KeyCodec.Encode(_key(entity)), SortCodec.Encode(_sort(entity)));
+    private protected override bool TryCompute(T entity, out IndexKey key, out IndexKey sort)
+    {
+        var keyValue = _key(entity);
+        var sortValue = _sort(entity);
+        if (keyValue is null || sortValue is null)
+        {
+            key = default;
+            sort = default;
+            return false;
+        }
+
+        key = KeyCodec.Encode(keyValue);
+        sort = SortCodec.Encode(sortValue);
+        return true;
+    }
 }

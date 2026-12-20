@@ -9,15 +9,17 @@ namespace Olve.Utilities.Stores.Async;
 /// contract. Design proposal; see <c>docs/design/async-entity-store.md</c>.
 /// <para>
 /// Reads go by id or through an index declared up front in <see cref="Schema"/>. There is no arbitrary predicate
-/// and no "list everything into memory": every query is backed by a database index on every backend, so none of
-/// them is a hidden full scan. The one full pass, <see cref="StreamAsync"/> over <see cref="EntityQuery{T}.All"/>,
-/// is explicit and streams in chunks. A query on an index that is not <see cref="IndexState.Ready"/> throws
-/// <see cref="IndexNotReadyException"/>.
+/// and no "list everything into memory": every query is answered from a database index on every backend. The one
+/// full pass, <see cref="StreamAllAsync"/>, is explicit and streams in chunks. A query on an index that is not in
+/// <see cref="Schema"/> throws <see cref="ArgumentException"/>; a query on an index that is not usable (not
+/// <see cref="IndexState.Ready"/>, or <see cref="IndexState.Retiring"/> with a live instance that no longer writes
+/// it) throws <see cref="IndexNotReadyException"/>.
 /// </para>
 /// <para>
 /// The store never changes its storage layout: tables, index columns, backfills and drops belong to the backend's
 /// <see cref="IEntityStoreSchemaManager"/>. Writes fill the columns of every declared index that exists, ready or
-/// still building.
+/// still building or retiring. A write that would set a key in a unique index that is not usable fails with
+/// <see cref="IndexNotReadyProblem"/>, because the database's constraint can't see every row's key.
 /// </para>
 /// <para>
 /// Entities are immutable values (records changed with <c>with</c>). They are stored as JSON written with the
@@ -25,9 +27,17 @@ namespace Olve.Utilities.Stores.Async;
 /// capable: no reflection serialization and no runtime expression compilation.
 /// </para>
 /// <para>
+/// <b>No-op rule.</b> A write whose new value serializes, with the schema's type info, to the same UTF-8 JSON as
+/// the stored value deserialized and serialized again is a no-op on every backend: nothing is written, the version
+/// does not move and no change is reported. The store compares in the app, never the database's stored bytes
+/// (PostgreSQL <c>jsonb</c> reorders keys). This is deliberately not record equality: two values the serializer
+/// can't tell apart are equal, two records that differ only in an ignored property are equal.
+/// </para>
+/// <para>
 /// Every write is checked per entity: a batch never fails as a whole, each entity succeeds or fails as the same
-/// single call would have (multi-entity transactions are Stores v2, #96). <see cref="Changed"/> fires after the
-/// write committed, before the call returns.
+/// single call would have (multi-entity transactions are Stores v2, #96). Writing a key a selector or codec can't
+/// store (it throws, or a double is NaN) fails that entity with <see cref="InvalidIndexKeyProblem"/>. Batches
+/// split themselves into statements the backend accepts (parameter limits); callers need not chunk.
 /// </para>
 /// </summary>
 /// <typeparam name="T">The entity type.</typeparam>
@@ -40,11 +50,13 @@ public interface IAsyncEntityStore<T, TId>
     EntitySchema<T, TId> Schema { get; }
 
     /// <summary>
-    /// Fires after a write commits, once per write call, with every entity that call changed (one change for a
-    /// single write, many for a batch). Runs synchronously on the writing thread before the write returns, so
-    /// keep handlers cheap and bridge to a channel for slow work (SSE). Writes that changed nothing (an equal
-    /// value, a declined mutation, a missing id) are not reported. Calls from different threads can deliver their
-    /// changes out of order; <see cref="EntityChange{T,TId}.Version"/> orders the changes of one entity.
+    /// Fires after writes commit, with every entity they changed: once per call for a single write or a batch
+    /// (<c>…ManyAsync</c>, after all its statements and retries have committed; the caller holds the input anyway),
+    /// and once per chunk for <see cref="MutateWhereAsync"/> and <see cref="DeleteWhereAsync"/>, so memory stays
+    /// bounded by the chunk size. Runs synchronously on the writing
+    /// thread before the write returns, so keep handlers cheap and bridge to a channel for slow work (SSE). No-op
+    /// writes, declined mutations and missing ids are not reported. Calls from different threads can deliver their
+    /// changes out of order; <see cref="EntityChange{T,TId}.Version"/> orders them.
     /// </summary>
     Event<IReadOnlyList<EntityChange<T, TId>>> Changed { get; }
 
@@ -55,15 +67,21 @@ public interface IAsyncEntityStore<T, TId>
 
     /// <summary>
     /// Adds <paramref name="entity"/> only if its id is absent. Fails with <see cref="EntityExistsProblem"/> if it
-    /// is present, or <see cref="UniqueIndexViolationProblem"/> if a unique index already holds its key. The check
-    /// and the insert are one atomic step.
+    /// is present (whichever way the backend detects it: a primary-key violation is this problem, never a unique
+    /// index problem), with <see cref="UniqueIndexViolationProblem"/> if a unique index already holds one of its
+    /// keys, and with <see cref="IndexNotReadyProblem"/> if one of those unique indexes is not ready. The check and
+    /// the insert are one atomic step.
     /// </summary>
     ValueTask<Result> AddAsync(T entity, CancellationToken ct = default);
 
     /// <summary>
-    /// Inserts or replaces <paramref name="entity"/>. Writing a value equal to the stored one (same JSON) is a
-    /// no-op and reports no change. Fails with <see cref="UniqueIndexViolationProblem"/> if another entity holds
-    /// one of its unique keys.
+    /// Inserts or replaces <paramref name="entity"/>. A value equal to the stored one under the no-op rule writes
+    /// nothing and reports no change. The reported <see cref="EntityChange{T,TId}.Before"/> is the value this write
+    /// replaced: on database backends the store reads the row with its version and writes only if the version is
+    /// unchanged, retrying otherwise, exactly as <see cref="MutateAsync"/> does. Fails with
+    /// <see cref="UniqueIndexViolationProblem"/> if another entity holds one of its unique keys, with
+    /// <see cref="IndexNotReadyProblem"/> if it changes a key in a unique index that is not ready, and with
+    /// <see cref="ConcurrencyConflictProblem"/> when it could not commit within the retry budget.
     /// </summary>
     ValueTask<Result> SetAsync(T entity, CancellationToken ct = default);
 
@@ -80,16 +98,18 @@ public interface IAsyncEntityStore<T, TId>
     /// <summary>Removes the entity with <paramref name="id"/>.</summary>
     ValueTask<DeletionResult> DeleteAsync(TId id, CancellationToken ct = default);
 
-    // ---- Batches: one round trip to read, one to write, whatever the count ---------------------------------
+    // ---- Batches: one round trip to read, one to write, per backend statement limit ------------------------
 
     /// <summary>
-    /// Gets the entities with <paramref name="ids"/>: one read (<c>WHERE id IN (…)</c>) for the whole set.
-    /// Absent ids are left out; the result is in no particular order.
+    /// Gets the entities with <paramref name="ids"/>: one read (<c>WHERE id IN (…)</c>) per statement the backend
+    /// accepts. Absent ids are left out; the result is in no particular order. Its size is the caller's choice:
+    /// it holds every match in memory, so page large sets through an index instead.
     /// </summary>
     ValueTask<IReadOnlyList<T>> GetManyAsync(IReadOnlyCollection<TId> ids, CancellationToken ct = default);
 
     /// <summary>
-    /// <see cref="SetAsync"/> for many entities in one write. The result at position <c>i</c> belongs to
+    /// <see cref="SetAsync"/> for many entities, in as few statements as the backend allows; not one transaction,
+    /// since each entity succeeds or fails on its own. The result at position <c>i</c> belongs to
     /// <c>entities[i]</c>; one entity's failure does not fail the others.
     /// </summary>
     ValueTask<IReadOnlyList<Result>> SetManyAsync(IReadOnlyList<T> entities, CancellationToken ct = default);
@@ -103,30 +123,38 @@ public interface IAsyncEntityStore<T, TId>
         IReadOnlyList<TId> ids, Func<T, Result<T>> change, CancellationToken ct = default);
 
     /// <summary>
-    /// <see cref="MutateAsync"/> applied to every entity <paramref name="query"/> matches, read and written in
-    /// chunks so a large match never sits in memory at once. Returns how many entities changed. Declined and
-    /// unchanged entities are skipped; an entity that stops matching between the read and the write is skipped.
+    /// <see cref="MutateAsync"/> applied to what <paramref name="query"/> matches, read by keyset in chunks and
+    /// written one transaction per chunk, so a large match never sits in memory and a failure keeps the chunks
+    /// already committed. Returns how many changes committed. The pass has <see cref="StreamAsync"/>'s guarantees:
+    /// on an index whose sort key the mutation changes, an entity moved ahead of the cursor is seen again (and
+    /// mutated again, so make the change idempotent or filter on the old key), one moved behind it is not. Declined
+    /// and no-op entities are skipped; an entity whose version changed between read and write is re-read and
+    /// skipped if it no longer matches.
     /// </summary>
-    ValueTask<int> MutateWhereAsync(EntityQuery<T> query, Func<T, Result<T>> change, CancellationToken ct = default);
+    ValueTask<long> MutateWhereAsync(EntityQuery<T> query, Func<T, Result<T>> change, CancellationToken ct = default);
 
     /// <summary>
-    /// <see cref="DeleteAsync"/> for many ids in one write. The result at position <c>i</c> belongs to
+    /// <see cref="DeleteAsync"/> for many ids, in as few statements as the backend allows. The result at position <c>i</c> belongs to
     /// <c>ids[i]</c>.
     /// </summary>
     ValueTask<IReadOnlyList<DeletionResult>> DeleteManyAsync(IReadOnlyList<TId> ids, CancellationToken ct = default);
 
     /// <summary>
-    /// Deletes every entity <paramref name="query"/> matches, in chunks, and returns how many were deleted:
-    /// e.g. retention of finished runs older than a cut-off through an ordered index.
+    /// Deletes what <paramref name="query"/> matches, one transaction per chunk, and returns how many rows were
+    /// deleted: e.g. retention of finished runs older than a cut-off through an ordered index. Entities that start
+    /// matching during the pass behind the cursor are not deleted; run it again to catch them.
     /// </summary>
-    ValueTask<int> DeleteWhereAsync(EntityQuery<T> query, CancellationToken ct = default);
+    ValueTask<long> DeleteWhereAsync(EntityQuery<T> query, CancellationToken ct = default);
 
     // ---- Queries: through declared indexes only ------------------------------------------------------------
 
     /// <summary>
     /// Returns one slice of what <paramref name="query"/> matches, in the query's order, with the total count of
     /// matches. Costs two index reads (the page and a count). Deep offsets get slower on every database backend
-    /// (the skipped rows are still walked); for a full pass use <see cref="StreamAsync"/>.
+    /// (the skipped rows are still walked), so an offset past <see cref="StoreOpenOptions.MaxOffset"/> (10,000 by default) throws
+    /// <see cref="ArgumentOutOfRangeException"/>; for a full pass use <see cref="StreamAsync"/>.
+    /// <see cref="Slice{T}.TotalCount"/> is an <see langword="int"/> and saturates at
+    /// <see cref="int.MaxValue"/>; use <see cref="CountAsync"/> for an exact count.
     /// </summary>
     ValueTask<Slice<T>> QueryAsync(EntityQuery<T> query, OffsetPagination page, CancellationToken ct = default);
 
@@ -136,16 +164,28 @@ public interface IAsyncEntityStore<T, TId>
     /// </summary>
     ValueTask<T?> FirstAsync(EntityQuery<T> query, CancellationToken ct = default);
 
-    /// <summary>Counts what <paramref name="query"/> matches, from the index alone.</summary>
+    /// <summary>
+    /// Counts what <paramref name="query"/> matches, from the index alone. A count of a whole index is an index
+    /// scan, linear in its size.
+    /// </summary>
     ValueTask<long> CountAsync(EntityQuery<T> query, CancellationToken ct = default);
 
     /// <summary>
-    /// Streams everything <paramref name="query"/> matches in its order, fetched in chunks by keyset (each chunk
-    /// continues after the last key of the previous one, so no transaction or cursor is held between chunks and
-    /// no offset is re-walked). Not a snapshot: entities written during the pass may or may not appear, but none
-    /// appears twice and none present throughout is missed.
+    /// Streams what <paramref name="query"/> matches in its order, fetched in chunks by keyset: each chunk
+    /// continues after the (sort key, id) of the last entity of the previous one, so no transaction or cursor is
+    /// held between chunks and no offset is re-walked. Not a snapshot. An entity whose position in the order does
+    /// not change during the pass appears exactly once if it is present throughout, and maybe if it is added or
+    /// removed during it. An entity whose sort key changes during the pass may be missed (moved behind the cursor)
+    /// or appear twice (moved ahead of it); that holds on every backend. Id order, and sort keys the app never
+    /// changes (a run number, a creation time), keep the exactly-once guarantee.
     /// </summary>
     IAsyncEnumerable<T> StreamAsync(EntityQuery<T> query, CancellationToken ct = default);
+
+    /// <summary>
+    /// Streams every entity in id order, by keyset on the primary key, with <see cref="StreamAsync"/>'s guarantees
+    /// (ids never change, so each entity present throughout appears exactly once). The one full pass.
+    /// </summary>
+    IAsyncEnumerable<T> StreamAllAsync(CancellationToken ct = default);
 
     /// <summary>
     /// Streams the distinct keys present in <paramref name="index"/>, in key order, from the index alone: e.g.
