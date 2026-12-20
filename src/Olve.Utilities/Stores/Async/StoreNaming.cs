@@ -4,9 +4,15 @@ using System.Text;
 namespace Olve.Utilities.Stores.Async;
 
 /// <summary>
-/// The physical names every backend and schema manager uses, from one place so they cannot disagree. Every name
-/// fits PostgreSQL's 63-byte identifier limit (the tightest of the four backends) without truncation, and two
-/// different logical names never map to the same physical name.
+/// The physical names every backend and schema manager uses, from one place so they cannot disagree; no backend
+/// builds a physical name any other way (a PostgreSQL backend adds its sequence names here). Every name fits
+/// PostgreSQL's 63-byte identifier limit (the tightest of the four backends) without truncation.
+/// <para>
+/// Short names map one to one. Long ones end in a truncated SHA-256, so two logical names can, with tiny
+/// probability, share a physical name. That is never silent: the schema manager records every table's logical
+/// store and segment in its meta records and refuses to create or open a table, or to adopt an index, whose
+/// record names a different logical owner.
+/// </para>
 /// </summary>
 public static class StoreNaming
 {
@@ -16,9 +22,10 @@ public static class StoreNaming
     /// <summary>
     /// The table (or collection) of <paramref name="store"/> in <paramref name="segment"/>: the store name for the
     /// default segment, <c>&lt;store&gt;__&lt;segment&gt;</c> when that fits in 63 characters, and otherwise
-    /// <c>&lt;store&gt;__&lt;segment prefix&gt;__h&lt;10 hex&gt;</c>, a hash of the full pair. Names contain no "__"
-    /// of their own, so the short form has exactly one "__" and the hashed form two: they can't collide with each
-    /// other or within themselves.
+    /// <c>&lt;store&gt;__&lt;segment prefix&gt;__h&lt;10 hex&gt;</c>, 40 bits of a hash of the full pair. Names contain no
+    /// "__" of their own, so the short form has exactly one "__" and the hashed form two, and the two forms can't
+    /// collide with each other. Two hashed forms collide with probability about n²/2⁴¹ for n long segments of one
+    /// store (about 0.27% at 77,000); the meta record check turns that into a refusal, not shared data.
     /// </summary>
     public static string TableName(string store, StoreSegment segment)
     {
@@ -37,11 +44,13 @@ public static class StoreNaming
 
     /// <summary>
     /// The database index of <paramref name="index"/> on <paramref name="table"/>:
-    /// <c>ix_&lt;index&gt;_&lt;fingerprint&gt;_&lt;8 hex of the table&gt;</c>, at most 53 characters. SQLite and PostgreSQL
-    /// scope index names to the database or schema, so the table must be part of it.
+    /// <c>ix_&lt;index&gt;_&lt;fingerprint&gt;_&lt;16 hex of the table&gt;</c>, at most 61 characters. SQLite and PostgreSQL
+    /// scope index names to the database or schema, so the table must be part of it. 64 bits of the table hash make
+    /// a collision between segments negligible (about n²/2⁶⁵), and the manager still checks that an existing index
+    /// of this name belongs to <paramref name="table"/> before treating it as built.
     /// </summary>
     public static string IndexName(string table, EntityIndex index) =>
-        $"ix_{index.Name}_{index.Fingerprint}_{Hash(table, 4)}";
+        $"ix_{index.Name}_{index.Fingerprint}_{Hash(table, 8)}";
 
     /// <summary>
     /// A column (or document field) of <paramref name="index"/>: <c>ix_&lt;index&gt;_&lt;fingerprint&gt;_k&lt;n&gt;</c> for

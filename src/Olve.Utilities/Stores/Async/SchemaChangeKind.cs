@@ -15,7 +15,7 @@ public enum SchemaChangeKind : byte
     /// <summary>Refill the rows written by instances that did not write the index, then mark it ready.</summary>
     CatchUpAndMarkReady,
 
-    /// <summary>Mark an index version no live instance declares any more as retiring.</summary>
+    /// <summary>Mark an index version the target generation no longer declares as retiring.</summary>
     Retire,
 
     /// <summary>Drop a retired index version's columns and database index.</summary>

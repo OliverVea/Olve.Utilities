@@ -20,11 +20,18 @@ public readonly record struct EntityQuery<T>
     }
 
     /// <summary>
-    /// The most keys one query may match (<c>In(...)</c>), so a query stays one bounded statement on every backend
-    /// (SQLite's default limit is 32766 bound parameters). Building a query with more throws
-    /// <see cref="ArgumentOutOfRangeException"/>; split the keys and run several queries.
+    /// The most distinct keys (counted after removing duplicates) one <c>In(...)</c> on an unordered index may
+    /// match, so a query stays one bounded statement on every backend (SQLite's default limit is 32766 bound
+    /// parameters). Building a query with more throws <see cref="ArgumentOutOfRangeException"/>; split the keys and
+    /// run several queries.
     /// </summary>
     public const int MaxKeys = 1000;
+
+    /// <summary>
+    /// The most distinct keys one <c>In(...)</c> on an ordered index may match. Each key is another index range the
+    /// backend merges in sort order, so the cap is small; more throws <see cref="ArgumentOutOfRangeException"/>.
+    /// </summary>
+    public const int MaxOrderedKeys = 16;
 
     /// <summary>The index to read; <see langword="null"/> only in <see langword="default"/>, which stores refuse.</summary>
     public EntityIndex<T>? Index { get; }
@@ -38,6 +45,6 @@ public readonly record struct EntityQuery<T>
     /// <summary>The upper end of the sort-key range, if any. Only on ordered indexes.</summary>
     public IndexBound? Upper { get; internal init; }
 
-    /// <summary>Whether to read in descending order (of sort key, or of id for an unordered index).</summary>
+    /// <summary>Whether to read in descending order: of (sort key, id) for an ordered index, of (key, id) for an unordered one.</summary>
     public bool Descending { get; internal init; }
 }

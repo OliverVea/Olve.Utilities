@@ -3,11 +3,11 @@ using Olve.Results;
 namespace Olve.Utilities.Stores.Async;
 
 /// <summary>
-/// A write was refused because it sets a key in a unique index that can't enforce uniqueness yet or any more: one
-/// that is <see cref="IndexState.Building"/> (rows not backfilled yet are invisible to the database's constraint),
-/// or <see cref="IndexState.Retiring"/> with a live instance that no longer writes it. The write could create a
-/// duplicate the index would never report. Nothing was written. The write succeeds once the index is ready; until then
-/// writes that leave the index's key unchanged (or leave the entity out of it) still go through.
+/// A write was refused because it sets a new key in a unique index that can't enforce uniqueness yet: one that is
+/// <see cref="IndexState.Building"/>, whose constraint can't see the keys of rows not yet backfilled, so the write
+/// could create a duplicate the index would never report. Nothing was written. The write succeeds once the index is
+/// ready. Until then, writes that keep the entity's key in the index (they leave its columns as they are, for the
+/// catch-up to fill) or leave the entity out of it still go through.
 /// </summary>
 public sealed class IndexNotReadyProblem : ResultProblem
 {

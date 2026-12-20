@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Olve.Utilities.Ids;
@@ -79,6 +80,29 @@ public static class IndexKeyCodecs
     /// </summary>
     public static IndexKeyCodec<TEnum> Enum<TEnum>()
         where TEnum : struct, Enum => new EnumNameCodec<TEnum>();
+
+    /// <summary>
+    /// Enum values, stored by their numeric value (<see cref="IndexValueKind.Int64"/>), so they sort in declaration
+    /// value order. Pass it as the sort codec of an ordered index on an enum: the default (by name) sorts
+    /// alphabetically and is refused there. The identity lists every name and value, so renumbering a member gives
+    /// the index a new fingerprint and a rebuild.
+    /// </summary>
+    public static IndexKeyCodec<TEnum> EnumByValue<TEnum>()
+        where TEnum : struct, Enum => new EnumValueCodec<TEnum>();
+
+    // The default sort codec of an ordered index or view: the built-in default, except that an enum's by-name
+    // default would sort alphabetically, which no one means by "ordered", so it must be chosen explicitly.
+    internal static IndexKeyCodec<TSort> SortCodecOrDefault<TSort>(IndexKeyCodec<TSort>? codec, string index)
+    {
+        if (codec is not null) return codec;
+        var fallback = IndexKeyCodec<TSort>.Default;
+        if (fallback.Identity.Contains("enum-name:", StringComparison.Ordinal))
+            throw new ArgumentException(
+                $"Index '{index}' sorts by an enum. The default enum codec stores names, which sort alphabetically. " +
+                "Pass sortCodec: IndexKeyCodecs.EnumByValue<TEnum>() to sort by value, or IndexKeyCodecs.Enum<TEnum>() " +
+                "if alphabetical order is what you want.", nameof(codec));
+        return fallback;
+    }
 
     /// <summary>A two-column key of two key types that have a <see cref="IndexKeyCodec{TKey}.Default"/>.</summary>
     public static IndexKeyCodec<(T1, T2)> Composite<T1, T2>() =>
@@ -180,6 +204,20 @@ public static class IndexKeyCodecs
         public override IndexKey Encode(TKey key) => new(IndexValue.FromString(key!.ToString()!));
 
         public override TKey Decode(IndexKey key) => (TKey)System.Enum.Parse(typeof(TKey), key[0].AsString);
+    }
+
+    private sealed class EnumValueCodec<TEnum> : IndexKeyCodec<TEnum>
+        where TEnum : struct, Enum
+    {
+        public override ImmutableArray<IndexValueKind> Kinds { get; } = [IndexValueKind.Int64];
+
+        public override string Identity { get; } =
+            $"enum-value:{typeof(TEnum).FullName}({string.Join(',', System.Enum.GetValues<TEnum>().Select(v => $"{v}={Convert.ToInt64(v, CultureInfo.InvariantCulture)}"))})";
+
+        public override IndexKey Encode(TEnum key) =>
+            new(IndexValue.FromInt64(Convert.ToInt64(key, CultureInfo.InvariantCulture)));
+
+        public override TEnum Decode(IndexKey key) => (TEnum)System.Enum.ToObject(typeof(TEnum), key[0].AsInt64);
     }
 
     // Nullable enums by name: a non-null Nullable<TEnum> boxes to the enum, and unboxes back from it.

@@ -57,10 +57,11 @@ public sealed class EntityIndex<T, TKey> : EntityIndex<T>, IKeyedIndex<T, TKey>
     public EntityQuery<T> Equal(TKey key) => new(this, [KeyCodec.Encode(key)]);
 
     /// <summary>
-    /// Matches the entities whose key is any of <paramref name="keys"/>, at most
-    /// <see cref="EntityQuery{T}.MaxKeys"/> of them.
+    /// Matches the entities whose key is any of <paramref name="keys"/> (duplicates removed, at most
+    /// <see cref="EntityQuery{T}.MaxKeys"/>), in (key, id) order: grouped by key, so the backend reads the index in
+    /// order and never sorts.
     /// </summary>
-    public EntityQuery<T> In(params ReadOnlySpan<TKey> keys) => new(this, EncodeAll(KeyCodec, keys));
+    public EntityQuery<T> In(params ReadOnlySpan<TKey> keys) => new(this, EncodeAll(KeyCodec, keys, EntityQuery<T>.MaxKeys));
 
     /// <inheritdoc />
     private protected override bool TryCompute(T entity, out IndexKey key, out IndexKey sort)
@@ -77,16 +78,25 @@ public sealed class EntityIndex<T, TKey> : EntityIndex<T>, IKeyedIndex<T, TKey>
         return true;
     }
 
-    internal static ImmutableArray<IndexKey> EncodeAll<TAny>(IndexKeyCodec<TAny> codec, ReadOnlySpan<TAny> keys)
+    // Encodes, removes duplicates (by encoded value, keeping the first), then enforces the cap on what is left.
+    internal static ImmutableArray<IndexKey> EncodeAll<TAny>(
+        IndexKeyCodec<TAny> codec, ReadOnlySpan<TAny> keys, int maxKeys)
     {
         if (keys.IsEmpty) throw new ArgumentException("At least one key is required.", nameof(keys));
-        if (keys.Length > EntityQuery<int>.MaxKeys)
-            throw new ArgumentException(
-                $"At most {EntityQuery<int>.MaxKeys} keys per query, got {keys.Length}: split the set, or index a coarser key.",
-                nameof(keys));
 
+        var seen = new HashSet<IndexKey>();
         var builder = ImmutableArray.CreateBuilder<IndexKey>(keys.Length);
-        foreach (var key in keys) builder.Add(codec.Encode(key));
-        return builder.MoveToImmutable();
+        foreach (var key in keys)
+        {
+            var encoded = codec.Encode(key);
+            if (seen.Add(encoded)) builder.Add(encoded);
+        }
+
+        if (builder.Count > maxKeys)
+            throw new ArgumentOutOfRangeException(
+                nameof(keys), builder.Count,
+                $"At most {maxKeys} distinct keys per query on this index, got {builder.Count}: split the set, or index a coarser key.");
+
+        return builder.ToImmutable();
     }
 }

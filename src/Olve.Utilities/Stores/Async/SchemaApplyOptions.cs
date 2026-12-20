@@ -19,8 +19,7 @@ public sealed record SchemaApplyOptions
     public DriftAction OnDrift { get; init; } = DriftAction.Fail;
 
     /// <summary>
-    /// How long a <see cref="IndexState.Retiring"/> index keeps its columns, still written by any instance that
-    /// declares it, before the manager drops it. The grace period is the rollback window: running the previous
+    /// How long a <see cref="IndexState.Retiring"/> index keeps its columns before the manager drops it. The grace period is the rollback window: running the previous
     /// release's schemas through <see cref="IEntityStoreSchemaManager.ApplyAsync"/> inside it brings the index back
     /// with a catch-up instead of a full rebuild. <see cref="Timeout.InfiniteTimeSpan"/> never drops;
     /// <see cref="IEntityStoreSchemaManager.DropRetiredAsync"/> drops at once.

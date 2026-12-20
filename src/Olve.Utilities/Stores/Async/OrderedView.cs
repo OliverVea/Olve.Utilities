@@ -34,11 +34,11 @@ public sealed class OrderedView<T, TSort> : EntityIndex<T>
         int? version = null,
         [CallerArgumentExpression(nameof(sort))] string sortExpression = "",
         [CallerArgumentExpression(nameof(includeWhen))] string? filterExpression = null)
-        : base(name, version, unique, [], (sortCodec ?? IndexKeyCodec<TSort>.Default).Kinds, "",
-            (sortCodec ?? IndexKeyCodec<TSort>.Default).Identity, includeWhen, "", sortExpression, filterExpression)
+        : base(name, version, unique, [], IndexKeyCodecs.SortCodecOrDefault(sortCodec, name).Kinds, "",
+            IndexKeyCodecs.SortCodecOrDefault(sortCodec, name).Identity, includeWhen, "", sortExpression, filterExpression)
     {
         _sort = sort;
-        SortCodec = sortCodec ?? IndexKeyCodec<TSort>.Default;
+        SortCodec = IndexKeyCodecs.SortCodecOrDefault(sortCodec, name);
     }
 
     /// <summary>Encodes and decodes the sort key.</summary>

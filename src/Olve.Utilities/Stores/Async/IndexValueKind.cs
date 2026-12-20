@@ -16,8 +16,9 @@ public enum IndexValueKind : byte
     String,
 
     /// <summary>
-    /// A GUID (SQLite BLOB(16), PostgreSQL uuid, BSON binary subtype 4). Equality is the same everywhere; the
-    /// order is consistent within a backend but differs between backends, so use it as a key, not to sort by.
+    /// A GUID, stored by the SQLite backend as BLOB(16) of <c>ToByteArray(bigEndian: true)</c>, whose byte order
+    /// equals <see cref="System.Guid.CompareTo(System.Guid)"/>, the in-memory order. Ids and tie-breaks order the
+    /// same way on both; later backends must keep that order.
     /// </summary>
     Guid,
 

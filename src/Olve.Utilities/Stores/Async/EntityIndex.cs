@@ -69,9 +69,11 @@ public abstract class EntityIndex
     /// </para>
     /// <para>
     /// What it can't see: a change inside a member the selector calls (<c>r =&gt; r.IsActive</c> when the body of
-    /// <c>IsActive</c> changes), or a change in what a custom codec does without a change of its identity. The
-    /// schema manager's sampled verification checks for those; it is a check, not a guarantee. What changes it
-    /// without a change of meaning: renaming a lambda parameter, which costs a rebuild and nothing else.
+    /// <c>IsActive</c> changes), the value of a captured variable or static field (<c>r =&gt; r.A &gt; cut</c> when
+    /// <c>cut</c> changes), or a change in what a custom codec does without a change of its identity. The schema
+    /// manager's sampled verification checks for those; it is a check, not a guarantee. Whitespace and comments
+    /// don't change it. What changes it without a change of meaning: renaming a lambda parameter, or adding
+    /// redundant parentheses, which cost a rebuild and nothing else.
     /// </para>
     /// </summary>
     public string Fingerprint { get; }
@@ -113,18 +115,50 @@ public abstract class EntityIndex
     /// <summary>The source text of the filter, or <see langword="null"/> without one.</summary>
     public string? FilterExpression { get; }
 
-    // A selector passed as a variable or method group is captured as its name, so editing its body would never
-    // change the fingerprint. Refuse it unless a manual version takes responsibility.
+    // A selector passed as a variable, a method group or a call (Wrap(r => …)) is captured as text that hides the
+    // logic, so editing it would never change the fingerprint. Accept only an expression that is itself a lambda or
+    // an anonymous method, unless a manual version takes responsibility.
     private static void RequireLambda(string index, string? expression, string what)
     {
-        if (string.IsNullOrEmpty(expression)) return;
-        if (expression.Contains("=>", StringComparison.Ordinal) ||
-            expression.TrimStart().StartsWith("delegate", StringComparison.Ordinal)) return;
+        if (string.IsNullOrEmpty(expression) || IsLambda(expression)) return;
 
         throw new ArgumentException(
-            $"The {what} selector of index '{index}' is '{expression}', a variable or method group: its source is not " +
-            "visible, so the index cannot fingerprint it. Pass a lambda, or pass 'version:' and raise it whenever " +
-            "the selector changes.", what);
+            $"The {what} selector of index '{index}' is '{expression}', which is not a lambda: a variable, method " +
+            "group or call hides the selector's logic, so the index cannot fingerprint it. Pass a lambda, or pass " +
+            "'version:' and raise it whenever the selector changes.", what);
+    }
+
+    internal static bool IsLambda(string expression)
+    {
+        var s = expression.AsSpan().Trim();
+        foreach (var modifier in (ReadOnlySpan<string>)["static ", "async "])
+            if (s.StartsWith(modifier, StringComparison.Ordinal)) s = s[modifier.Length..].TrimStart();
+
+        if (s.StartsWith("delegate", StringComparison.Ordinal)) return true;
+
+        int end;
+        if (s.Length > 0 && s[0] == '(')
+        {
+            var text = s.ToString();
+            var depth = 0;
+            end = -1;
+            for (var i = 0; i < text.Length;)
+            {
+                if (text[i] == '(') depth++;
+                else if (text[i] == ')' && --depth == 0) { end = i + 1; break; }
+                i = LiteralEnd(text, i);
+            }
+
+            if (end < 0) return false;
+        }
+        else
+        {
+            end = 0;
+            while (end < s.Length && IsWordChar(s[end])) end++;
+            if (end == 0) return false;
+        }
+
+        return s[end..].TrimStart().StartsWith("=>", StringComparison.Ordinal);
     }
 
     private string ComputeFingerprint()
@@ -147,10 +181,11 @@ public abstract class EntityIndex
         return Convert.ToHexStringLower(hash.AsSpan(0, 4));
     }
 
-    // Formatting must not make a new index, but a literal's content must: collapse each run of whitespace to one
-    // space outside string and character literals, and copy literals as they are. Handles regular ("…" with \
-    // escapes), verbatim (@"…" with "" escapes), raw ("""…""") and character ('…') literals; interpolation holes
-    // are copied verbatim with their literal, which is conservative (a reformatted hole changes the fingerprint).
+    // Formatting and comments must not make a new index, but a literal's content must. Outside literals, comments
+    // are dropped and whitespace is removed, except that one space is kept where removing it would join two tokens
+    // (two identifier characters, or two operator characters such as "> =" against ">="). Literals are copied as
+    // they are: regular ("…" with \ escapes), verbatim (@"…" with "" escapes), raw ("""…""") and character ('…');
+    // interpolation holes are copied with their literal, which is conservative.
     internal static string Normalize(string? expression)
     {
         if (string.IsNullOrEmpty(expression)) return "";
@@ -163,16 +198,22 @@ public abstract class EntityIndex
             var c = expression[i];
             if (char.IsWhiteSpace(c))
             {
-                pendingSpace = result.Length > 0;
+                pendingSpace = true;
                 i++;
                 continue;
             }
 
-            if (pendingSpace)
+            if (c == '/' && i + 1 < expression.Length && expression[i + 1] is '/' or '*')
             {
-                result.Append(' ');
-                pendingSpace = false;
+                i = expression[i + 1] == '/'
+                    ? LineEnd(expression, i)
+                    : BlockCommentEnd(expression, i);
+                pendingSpace = true;
+                continue;
             }
+
+            if (pendingSpace && result.Length > 0 && WouldJoin(result[^1], c)) result.Append(' ');
+            pendingSpace = false;
 
             var literalEnd = LiteralEnd(expression, i);
             result.Append(expression, i, literalEnd - i);
@@ -180,6 +221,25 @@ public abstract class EntityIndex
         }
 
         return result.ToString();
+    }
+
+    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '@';
+
+    private static bool IsOperatorChar(char c) => "+-*/%<>=&|!^~?:.".Contains(c, StringComparison.Ordinal);
+
+    private static bool WouldJoin(char before, char after) =>
+        (IsWordChar(before) && IsWordChar(after)) || (IsOperatorChar(before) && IsOperatorChar(after));
+
+    private static int LineEnd(string s, int start)
+    {
+        var end = s.IndexOf('\n', start);
+        return end < 0 ? s.Length : end;
+    }
+
+    private static int BlockCommentEnd(string s, int start)
+    {
+        var end = s.IndexOf("*/", start + 2, StringComparison.Ordinal);
+        return end < 0 ? s.Length : end + 2;
     }
 
     // Returns the index after the literal starting at start, or start + 1 when no literal starts there.

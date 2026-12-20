@@ -7,7 +7,7 @@ namespace Olve.Utilities.Stores.Async;
 /// <see cref="IAsyncEntityStore{T,TId}"/> other than by id.
 /// <para>
 /// Its key (and, for ordered indexes, its sort key) is computed in C# from the entity on every write and stored
-/// next to the JSON as real columns (fields in MongoDB), each with a database index. The selector is the single
+/// next to the JSON as real columns (or document fields), each with a database index. The selector is the single
 /// source of truth on every backend: no JSON paths, no expression trees, nothing that has to agree with the
 /// serializer's naming policy.
 /// </para>

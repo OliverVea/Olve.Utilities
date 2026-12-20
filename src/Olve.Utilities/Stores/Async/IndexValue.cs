@@ -6,8 +6,10 @@ namespace Olve.Utilities.Stores.Async;
 /// <para>
 /// Its order (<see cref="CompareTo"/>) is the order every backend uses: numbers numerically, strings by Unicode
 /// code point (not .NET's UTF-16 ordinal order, which differs for characters outside the Basic Multilingual Plane),
-/// false before true. GUIDs compare by <see cref="System.Guid.CompareTo(System.Guid)"/> here and by bytes in the
-/// databases, so they are for equality, not order. Values of different kinds order by kind.
+/// false before true. GUIDs compare by <see cref="System.Guid.CompareTo(System.Guid)"/>, which equals comparing
+/// <c>ToByteArray(bigEndian: true)</c> byte by byte: the SQLite backend stores GUIDs as those 16 bytes, so in-memory
+/// and SQLite agree (later backends must store GUIDs in a form with the same order). Values of different kinds
+/// order by kind.
 /// </para>
 /// </summary>
 public readonly struct IndexValue : IEquatable<IndexValue>, IComparable<IndexValue>

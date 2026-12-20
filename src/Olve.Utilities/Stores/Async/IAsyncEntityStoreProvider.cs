@@ -3,17 +3,13 @@ using Olve.Utilities.Lookup;
 namespace Olve.Utilities.Stores.Async;
 
 /// <summary>
-/// A backend: opens stores on one database (an in-memory catalogue, a SQLite file, a MongoDB database, a
-/// PostgreSQL database) as one app instance.
+/// A backend: opens stores on one database (an in-memory catalogue, a SQLite file, and later a MongoDB or
+/// PostgreSQL database).
 /// <para>
 /// It never changes the storage layout; that is the backend's <see cref="IEntityStoreSchemaManager"/>. Opening only
-/// checks that the layout the code declares is there. The provider also registers this instance in the store's
-/// meta records, with the index versions it writes and its schema generation, and keeps a heartbeat there while
-/// it lives, so the schema manager knows when every live instance writes a new index and when no live instance
-/// declares an old one. Disposing it removes the registration at once; a crashed instance expires with its
-/// heartbeat and the manager deletes its row. Each provider takes an optional stable instance id (e.g. the pod
-/// name, or a fixed name for a single replica): an instance that restarts under the same id replaces its own row
-/// instead of waiting for the old one to expire.
+/// checks that the layout the code declares is the one the manager last applied. Backends that support several
+/// live instances of different releases (stages 3 and 4) also register each instance there; that is a backend
+/// concern behind this same interface.
 /// </para>
 /// </summary>
 public interface IAsyncEntityStoreProvider : IAsyncDisposable
@@ -23,8 +19,11 @@ public interface IAsyncEntityStoreProvider : IAsyncDisposable
     /// with the same schema: a table in SQLite or PostgreSQL, a collection in MongoDB, a separate dictionary in
     /// memory. Queries never cross segments.
     /// <para>
-    /// The store must exist and every declared index must be at least <see cref="IndexState.Building"/>; otherwise
-    /// this throws <see cref="StoreSchemaNotReadyException"/> or waits, per <paramref name="options"/>. Queries on
+    /// The store must exist, its recorded logical store and segment must match, and the index versions the code
+    /// declares must be the store's target generation, each at least <see cref="IndexState.Building"/>. Otherwise
+    /// this throws <see cref="StoreSchemaNotReadyException"/> naming each difference, or waits, per
+    /// <paramref name="options"/>. So code of a release whose schemas were not applied last (an old process
+    /// restarting after a newer release migrated) cannot open and write rows the new indexes would miss. Queries on
     /// an index that is not ready throw <see cref="IndexNotReadyException"/>.
     /// </para>
     /// </summary>

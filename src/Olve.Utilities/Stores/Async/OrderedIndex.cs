@@ -43,14 +43,14 @@ public sealed class OrderedIndex<T, TKey, TSort> : EntityIndex<T>, IKeyedIndex<T
         [CallerArgumentExpression(nameof(sort))] string sortExpression = "",
         [CallerArgumentExpression(nameof(includeWhen))] string? filterExpression = null)
         : base(name, version, unique, (keyCodec ?? IndexKeyCodec<TKey>.Default).Kinds,
-            (sortCodec ?? IndexKeyCodec<TSort>.Default).Kinds, (keyCodec ?? IndexKeyCodec<TKey>.Default).Identity,
-            (sortCodec ?? IndexKeyCodec<TSort>.Default).Identity, includeWhen, keyExpression, sortExpression,
+            IndexKeyCodecs.SortCodecOrDefault(sortCodec, name).Kinds, (keyCodec ?? IndexKeyCodec<TKey>.Default).Identity,
+            IndexKeyCodecs.SortCodecOrDefault(sortCodec, name).Identity, includeWhen, keyExpression, sortExpression,
             filterExpression)
     {
         _key = key;
         _sort = sort;
         KeyCodec = keyCodec ?? IndexKeyCodec<TKey>.Default;
-        SortCodec = sortCodec ?? IndexKeyCodec<TSort>.Default;
+        SortCodec = IndexKeyCodecs.SortCodecOrDefault(sortCodec, name);
     }
 
     /// <inheritdoc />
@@ -66,11 +66,12 @@ public sealed class OrderedIndex<T, TKey, TSort> : EntityIndex<T>, IKeyedIndex<T
     public OrderedQuery<T, TSort> Equal(TKey key) => new(new EntityQuery<T>(this, [KeyCodec.Encode(key)]), SortCodec);
 
     /// <summary>
-    /// Matches the entities whose key is any of <paramref name="keys"/>, merged in sort-key order. Each extra key
-    /// is another index range for the backend to merge, so keep the set small.
+    /// Matches the entities whose key is any of <paramref name="keys"/> (duplicates removed, at most
+    /// <see cref="EntityQuery{T}.MaxOrderedKeys"/>), merged in (sort key, id) order. Backends read one index range
+    /// per key and merge them, so each chunk reads up to keys × chunk-size rows: keep the set small.
     /// </summary>
     public OrderedQuery<T, TSort> In(params ReadOnlySpan<TKey> keys) =>
-        new(new EntityQuery<T>(this, EntityIndex<T, TKey>.EncodeAll(KeyCodec, keys)), SortCodec);
+        new(new EntityQuery<T>(this, EntityIndex<T, TKey>.EncodeAll(KeyCodec, keys, EntityQuery<T>.MaxOrderedKeys)), SortCodec);
 
     /// <inheritdoc />
     private protected override bool TryCompute(T entity, out IndexKey key, out IndexKey sort)

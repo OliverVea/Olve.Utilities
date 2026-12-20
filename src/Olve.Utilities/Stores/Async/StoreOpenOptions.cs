@@ -18,8 +18,23 @@ public sealed record StoreOpenOptions
     public bool RequireReady { get; init; }
 
     /// <summary>
-    /// The deepest offset <see cref="IAsyncEntityStore{T,TId}.QueryAsync"/> accepts; deeper ones throw
-    /// <see cref="ArgumentOutOfRangeException"/>, because every database backend walks the skipped rows.
+    /// The deepest offset <see cref="IAsyncEntityStore{T,TId}.QueryAsync"/> accepts: an offset above it throws
+    /// <see cref="ArgumentOutOfRangeException"/>, because every database backend walks the skipped rows. Use
+    /// <see cref="IAsyncEntityStore{T,TId}.StreamAsync"/> to go further.
     /// </summary>
     public int MaxOffset { get; init; } = 10_000;
+
+    /// <summary>
+    /// The largest page <see cref="IAsyncEntityStore{T,TId}.QueryAsync"/> accepts: a limit above it, a limit below 1
+    /// or a negative offset throws <see cref="ArgumentOutOfRangeException"/>. With <see cref="MaxOffset"/> it keeps
+    /// <c>offset + limit</c> far from overflowing <see cref="int"/>, and keeps a page's memory bounded.
+    /// </summary>
+    public int MaxLimit { get; init; } = 1_000;
+
+    /// <summary>
+    /// The most ids or entities one batch call (<c>GetManyAsync</c>, <c>SetManyAsync</c>, <c>MutateManyAsync</c>,
+    /// <c>DeleteManyAsync</c>) accepts; more throws <see cref="ArgumentOutOfRangeException"/>. A batch holds its
+    /// input and results in memory, so this bounds that; use the <c>…WhereAsync</c> methods for unbounded sets.
+    /// </summary>
+    public int MaxBatchSize { get; init; } = 10_000;
 }
