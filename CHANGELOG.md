@@ -1,3 +1,9 @@
+## v0.70.0 (2026-12-30)
+
+### Feat
+
+- **olve-session**: add oh to OLVE_CLIS
+
 ## v0.69.0 (2026-12-16)
 
 ### BREAKING CHANGE
