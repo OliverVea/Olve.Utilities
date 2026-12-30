@@ -16,7 +16,7 @@ export {
  * `update` command that also brings the olve beside it up to date (`updateOlveBeside`) and takes
  * `--olve-only`.
  */
-export const OLVE_CLIS = ['pl', 'vr', 'wkvm'] as const;
+export const OLVE_CLIS = ['pl', 'vr', 'wkvm', 'oh'] as const;
 
 export type Exec = (
   file: string,

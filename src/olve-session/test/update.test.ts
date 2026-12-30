@@ -138,7 +138,7 @@ describe('olve update', () => {
     const m = machine({ '/home/o/.local/bin/olve': { version: '1' } });
     expect(await update(false, m.io)).toBe(1);
     expect(m.out[0]).toStartWith(
-      'olve: error: no pl, vr, wkvm beside /home/o/.local/bin/olve',
+      'olve: error: no pl, vr, wkvm, oh beside /home/o/.local/bin/olve',
     );
   });
 
