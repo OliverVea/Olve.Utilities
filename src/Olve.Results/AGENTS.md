@@ -9,7 +9,7 @@ This file documents the design and usage of the **Olve.Results** project. Keep i
 ## Core Types
 
 - **Result** – value-less result representing success or failure. Use `Result.Success()` or `Result.Failure(IEnumerable<ResultProblem>)` to create instances.
-- **Result<T>** – result carrying a value. Create with `Result<T>.Success(value)` or `Result<T>.Failure(...)`.
+- **Result<T>** – result carrying a value. Create with `Result<T>.Success(value)` or `Result.Failure<T>(...)` (or return the problems: they convert implicitly).
 - **DeletionResult** – specialized result for delete operations. It distinguishes between success, not found, and error states.
 - **ResultProblem** – describes a single problem. Automatically captures file path and line number via stack traces. Supports optional tags, severity, source and args. `IsRetryable` (init) marks transient failures; defaults to `true` for problems created from an exception, `false` otherwise. Round-trips through JSON (legacy payloads without the field infer it from `ExceptionSummary`).
 - **ResultProblemCollection** – enumerable wrapper over multiple problems. Provides `Append`, `Prepend` and `Merge` helpers. `IsRetryable` is true iff non-empty and every problem is retryable (also surfaced on `Result`, `Result<T>` and `[GenerateResult]` types; false on success). `Prepend(message, args)` / `Prepend(exception, message, args)` inherit retryability from the collection; `Prepend(bool retryable, ...)` sets it explicitly (the flag leads so it never binds to a format arg). Prepending/appending existing problems keeps their flags.

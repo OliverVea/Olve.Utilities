@@ -51,15 +51,6 @@ public readonly struct Result<T> : IResultType
     public static Result<T> Success(T value) => new(value, problems: null);
 
     /// <summary>
-    ///     Creates a result representing failure with the specified problems.
-    /// </summary>
-    /// <param name="problems">The problems associated with the failure.</param>
-    /// <returns>A failure result.</returns>
-    [Obsolete("Use Result.Failure<T> instead")]
-    public static Result<T> Failure(params IEnumerable<ResultProblem> problems) =>
-        new(default, new ResultProblemCollection(problems));
-
-    /// <summary>
     ///     Attempts to retrieve the value of the result.
     /// </summary>
     /// <param name="value">
