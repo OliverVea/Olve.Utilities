@@ -12,7 +12,7 @@ API docs: [https://olivervea.github.io/Olve.Utilities/api/Olve.Utilities.html](h
 | [Collections](Collections.md) | `BidirectionalDictionary`, `OneToManyLookup`, `ManyToManyLookup`, `FixedSizeQueue`, `FullQueueBehavior` |
 | [Stores](Stores.md) | `EntityStore<T>`, `EntityStore<T,TId>`, `IEntityStore`, indexes, ordered views, `Event<T>`, `EventDispatch` |
 | [Graphs](Graphs.md) | `Node`, `DirectedEdge`, `DirectedGraph` |
-| [Pagination](Pagination.md) | `Pagination`, `Page<T>`, `OffsetPagination`, `Slice<T>`, `Paginate(...)` |
+| [Pagination](Pagination.md) | `OffsetPagination`, `Slice<T>`, `Paginate(...)` |
 | [Types](Types.md) | Sentinel types: `NotFound`, `Success`, `AlreadyExists`, `Skipped`, `Waiting`, `Any`, `Yes` |
 | [Extensions](Extensions.md) | `DictionaryExtensions`, `EnumerableExtensions`, `ISetExtensions`, `RandomExtensions`, `OneOfTryGetExtensions`, `EnumerableOneOfExtensions` |
 | [Other](Other.md) | `IAsyncOnStartup`, `IBuilder<T>`, `ProjectFileNameHelper`, `ProjectFolderHelper`, `DateTimeFormatter`, `Position`, `Size`, `DeltaPosition`, `Assert`, `FrozenLookupBase`, `IdFrozenLookup` |

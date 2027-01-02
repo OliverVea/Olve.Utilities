@@ -1,4 +1,3 @@
-#pragma warning disable CS0618 // Covers the obsolete page-number API until it is removed.
 using System.Collections;
 using System.Linq.Expressions;
 using Olve.Utilities.Paginations;
@@ -18,28 +17,6 @@ public class PaginationExtensionsTests
         {
             yield return number;
         }
-    }
-
-    [Test]
-    public async Task Paginate_EnumerableWithPagination_ReturnsPage()
-    {
-        var page = LazyNumbers().Paginate(new Pagination(1, 3));
-
-        await Assert.That(page.Items).IsEquivalentTo([3, 4, 5]);
-        await Assert.That(page.PageNumber).IsEqualTo(1);
-        await Assert.That(page.PageSize).IsEqualTo(3);
-        await Assert.That(page.TotalCount).IsEqualTo(10);
-        await Assert.That(page.Next).IsEqualTo(new Pagination(2, 3));
-    }
-
-    [Test]
-    public async Task Paginate_EnumerableWithPaginationPastEnd_ReturnsEmptyPage()
-    {
-        var page = Numbers.Paginate(new Pagination(5, 3));
-
-        await Assert.That(page.Items).IsEmpty();
-        await Assert.That(page.TotalCount).IsEqualTo(10);
-        await Assert.That(page.HasNextPage).IsFalse();
     }
 
     [Test]
@@ -65,20 +42,6 @@ public class PaginationExtensionsTests
     }
 
     [Test]
-    public async Task Paginate_QueryableWithPagination_ComposesCountSkipTakeOntoQuery()
-    {
-        var source = new TrackingQueryable<int>(Numbers.AsQueryable());
-
-        var page = source.Paginate(new Pagination(1, 3));
-
-        await Assert.That(page.Items).IsEquivalentTo([3, 4, 5]);
-        await Assert.That(page.TotalCount).IsEqualTo(10);
-        await Assert.That(source.Methods).Contains(nameof(Queryable.Count));
-        await Assert.That(source.Methods).Contains(nameof(Queryable.Skip));
-        await Assert.That(source.Methods).Contains(nameof(Queryable.Take));
-    }
-
-    [Test]
     public async Task Paginate_QueryableWithOffsetPagination_ComposesCountSkipTakeOntoQuery()
     {
         var source = new TrackingQueryable<int>(Numbers.AsQueryable());
@@ -98,26 +61,10 @@ public class PaginationExtensionsTests
     [Arguments(0, -1)]
     public async Task Paginate_InvalidPagination_Throws(int position, int size)
     {
-        await Assert.That(() => Numbers.Paginate(new Pagination(position, size)))
-            .Throws<ArgumentOutOfRangeException>();
-        await Assert.That(() => Numbers.AsQueryable().Paginate(new Pagination(position, size)))
-            .Throws<ArgumentOutOfRangeException>();
         await Assert.That(() => Numbers.Paginate(new OffsetPagination(position, size)))
             .Throws<ArgumentOutOfRangeException>();
         await Assert.That(() => Numbers.AsQueryable().Paginate(new OffsetPagination(position, size)))
             .Throws<ArgumentOutOfRangeException>();
-    }
-
-    [Test]
-    public async Task Paginate_PageAndEquivalentOffsetPagination_ReturnSameItems()
-    {
-        var pagination = new Pagination(2, 3);
-
-        var page = Numbers.Paginate(pagination);
-        var slice = Numbers.Paginate(pagination.ToOffsetPagination());
-
-        await Assert.That(slice.Items).IsEquivalentTo(page.Items);
-        await Assert.That(page.ToSlice()).IsEqualTo(slice with { Items = page.Items });
     }
 
     /// <summary>Records the <see cref="Queryable" /> methods composed onto or executed against a query.</summary>

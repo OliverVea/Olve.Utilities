@@ -37,28 +37,4 @@ public readonly record struct OffsetPagination(int Offset, int Limit)
         var (offset, limit) = PaginationRules.Clamp(Offset, Limit, defaultLimit, maxLimit);
         return new OffsetPagination(offset, limit);
     }
-
-    /// <summary>
-    ///     Converts this pagination to the equivalent page-based <see cref="Pagination" />. This is only possible
-    ///     when <see cref="Offset" /> is not negative, <see cref="Limit" /> is positive, and <see cref="Offset" />
-    ///     is a multiple of <see cref="Limit" />.
-    /// </summary>
-    /// <param name="pagination">
-    ///     A <see cref="Pagination" /> with <see cref="Pagination.Page" /> = <see cref="Offset" /> /
-    ///     <see cref="Limit" /> and <see cref="Pagination.PageSize" /> = <see cref="Limit" />, or <c>default</c>
-    ///     when no equivalent exists.
-    /// </param>
-    /// <returns><c>true</c> if an equivalent page-based pagination exists; otherwise <c>false</c>.</returns>
-    [Obsolete("Page numbers are a UI notion; address a list with OffsetPagination and answer with Slice<T>.")]
-    public bool TryToPagination(out Pagination pagination)
-    {
-        if (Offset < 0 || Limit <= 0 || Offset % Limit != 0)
-        {
-            pagination = default;
-            return false;
-        }
-
-        pagination = new Pagination(Offset / Limit, Limit);
-        return true;
-    }
 }

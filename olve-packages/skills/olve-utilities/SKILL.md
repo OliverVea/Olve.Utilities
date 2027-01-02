@@ -1,6 +1,6 @@
 ---
 name: olve-utilities
-description: Reference for Olve.Utilities — meta-package with typed IDs, specialized collections, observable entity stores with indexes, directed graphs, page/offset pagination, sentinel types, datetime formatting, and extension methods. Use when writing or reading code that uses Olve.Utilities types.
+description: Reference for Olve.Utilities — meta-package with typed IDs, specialized collections, observable entity stores with indexes, directed graphs, offset/limit pagination, sentinel types, datetime formatting, and extension methods. Use when writing or reading code that uses Olve.Utilities types.
 user-invocable: false
 ---
 
@@ -98,22 +98,19 @@ _byLine.GetForKey(lineId);                          // IReadOnlyCollection<Id<Tr
 
 ## Pagination
 
-Namespace `Olve.Utilities.Paginations`. `Pagination(Page, PageSize)` -> `Page<T>`; `OffsetPagination(Offset, Limit)` -> `Slice<T>`. No library defaults: bounds are always passed explicitly.
+Namespace `Olve.Utilities.Paginations`. `OffsetPagination(Offset, Limit)` -> `Slice<T>` (page-number `Pagination`/`Page<T>` were removed in 1.0.0). No library defaults: bounds are always passed explicitly.
 
 ```csharp
-var request = new Pagination(Page: 0, PageSize: 0).Clamp(defaultPageSize: 20, maxPageSize: 100);
-Page<User> page = db.Users.OrderBy(u => u.Name).Paginate(request);  // IQueryable or IEnumerable
-// page.TotalPages, page.HasNextPage, page.Next
+var request = new OffsetPagination(Offset: 0, Limit: 0).Clamp(defaultLimit: 20, maxLimit: 100);
+Slice<User> slice = db.Users.OrderBy(u => u.Name).Paginate(request);  // IQueryable or IEnumerable
+// slice.HasMore, slice.Next
 
 Result valid = new OffsetPagination(Offset: 10, Limit: 500).Validate(maxLimit: 100);  // failure
 
 Slice<UserDto> dtos = db.Users.OrderBy(u => u.Name).Paginate(new OffsetPagination(0, 20)).Map(u => new UserDto(u.Name));  // same Offset, Limit, TotalCount
-
-new Pagination(2, 10).ToOffsetPagination();          // Offset 20, Limit 10
-new OffsetPagination(20, 10).TryToPagination(out var p);  // true; false if Offset % Limit != 0
 ```
 
-`Paginate` throws on a negative page/offset or a non-positive size, so `Clamp` or `Validate` request input first.
+`Paginate` throws on a negative offset or a non-positive limit, so `Clamp` or `Validate` request input first.
 
 ## Sentinel Types
 

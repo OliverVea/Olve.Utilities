@@ -1,4 +1,3 @@
-#pragma warning disable CS0618 // Covers the obsolete page-number API until it is removed.
 using Olve.Results.TUnit;
 using Olve.Utilities.Paginations;
 using TUnit.Assertions;
@@ -95,49 +94,5 @@ public class OffsetPaginationTests
         await Assert
             .That(() => new OffsetPagination(0, 1).Clamp(defaultLimit, maxLimit))
             .Throws<ArgumentOutOfRangeException>();
-    }
-
-    [Test]
-    [Arguments(0, 20, 0)]
-    [Arguments(40, 20, 2)]
-    [Arguments(7, 1, 7)]
-    public async Task TryToPagination_OffsetIsMultipleOfLimit_ReturnsPagination(int offset,
-        int limit,
-        int expectedPage)
-    {
-        var success = new OffsetPagination(offset, limit).TryToPagination(out var pagination);
-
-        await Assert.That(success).IsTrue();
-        await Assert.That(pagination).IsEqualTo(new Pagination(expectedPage, limit));
-    }
-
-    [Test]
-    [Arguments(37, 20)]
-    [Arguments(0, 0)]
-    [Arguments(10, 0)]
-    [Arguments(-20, 20)]
-    [Arguments(0, -1)]
-    public async Task TryToPagination_NoEquivalentPage_ReturnsFalse(int offset, int limit)
-    {
-        var success = new OffsetPagination(offset, limit).TryToPagination(out var pagination);
-
-        await Assert.That(success).IsFalse();
-        await Assert.That(pagination).IsEqualTo(default(Pagination));
-    }
-
-    [Test]
-    [Arguments(0, 20)]
-    [Arguments(3, 20)]
-    [Arguments(5, 1)]
-    public async Task PaginationToOffsetPagination_RoundTrips(int page, int pageSize)
-    {
-        var pagination = new Pagination(page, pageSize);
-
-        var offsetPagination = pagination.ToOffsetPagination();
-        var success = offsetPagination.TryToPagination(out var roundTripped);
-
-        await Assert.That(offsetPagination).IsEqualTo(new OffsetPagination(page * pageSize, pageSize));
-        await Assert.That(success).IsTrue();
-        await Assert.That(roundTripped).IsEqualTo(pagination);
     }
 }
