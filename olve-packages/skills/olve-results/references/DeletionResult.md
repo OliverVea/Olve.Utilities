@@ -51,6 +51,6 @@ public readonly partial struct ReservationResult
 }
 ```
 
-Generated: the factory bodies, `Is{Case}` predicates, `Succeeded` (any success case), `Failed` (any error case; grey cases are neither), `Match(on{Case}: ...)` with typed payloads, `Problems`/`TryPickProblems`/`TryPickProblem<T>`/`PickProblems<T>`, `MapToResult(bool allow{GreyCase} = true, ...)`, `ToString`, and value equality. When there is exactly one error case, implicit conversions from `ResultProblem`/`ResultProblemCollection` and `[MustBeUsedWhenReturned]` are also emitted.
+Generated: the factory bodies, `Is{Case}` predicates, `Succeeded` (any success case), `Failed` (any error case; grey cases are neither), `Match(on{Case}: ...)` with typed payloads, `Problems`/`TryPickProblems`/`TryPickProblem<T>`/`PickProblems<T>`, `MapToResult(bool allow{GreyCase} = true, ...)`, `ToString`, and value equality. With `allow{GreyCase}: false`, a grey case whose payload is a `ResultProblem` (or subtype) or a `ResultProblemCollection` maps to that payload itself, so its concrete type and any interface tag on it survive (`problem is IValidationProblem` still holds); a grey case without a problem payload maps to the problem `"{Type} was {Case}."`. When there is exactly one error case, implicit conversions from `ResultProblem`/`ResultProblemCollection` and `[MustBeUsedWhenReturned]` are also emitted.
 
 Diagnostics: ORES002 (error) factory has more than one parameter; ORES003 (warning) no case factories; ORES004 (error) factory is not `static partial`.

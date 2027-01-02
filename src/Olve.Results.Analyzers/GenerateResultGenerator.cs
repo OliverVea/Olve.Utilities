@@ -21,7 +21,9 @@ namespace Olve.Results.Analyzers;
 ///     marked <c>[MustBeUsedWhenReturned]</c>. <c>ToString</c> renders the case name plus any payload, and
 ///     value equality (<c>IEquatable&lt;T&gt;</c>, <c>==</c>/<c>!=</c>) is emitted. A <c>MapToResult()</c>
 ///     collapses onto the binary success/failure <c>Result</c>, taking an optional <c>allow{Case}</c> flag
-///     per grey case to choose whether that grey state maps to success or a problem.
+///     per grey case to choose whether that grey state maps to success or a problem. A grey case whose
+///     payload is a <c>ResultProblem</c> (or subtype) or <c>ResultProblemCollection</c> maps to that payload
+///     itself, keeping its concrete type; other grey cases map to a generic problem.
 /// </remarks>
 [Generator(LanguageNames.CSharp)]
 public sealed class GenerateResultGenerator : IIncrementalGenerator
@@ -155,7 +157,7 @@ public sealed class GenerateResultGenerator : IIncrementalGenerator
             string? payloadType = null;
             string? payloadName = null;
             var isValueType = false;
-            var errorPayloadKind = ErrorPayloadKind.None;
+            var problemPayloadKind = ProblemPayloadKind.None;
 
             if (method.Parameters.Length == 1)
             {
@@ -164,15 +166,17 @@ public sealed class GenerateResultGenerator : IIncrementalGenerator
                 payloadName = parameter.Name;
                 isValueType = parameter.Type.IsValueType;
 
-                if (kind == CaseKind.Error)
+                // Error and grey payloads that are problems are kept as problems: an error case's feed
+                // Problems, and a grey case's are what MapToResult returns when that grey state is not allowed.
+                if (kind != CaseKind.Success)
                 {
                     if (IsResultProblemCollection(parameter.Type))
                     {
-                        errorPayloadKind = ErrorPayloadKind.Collection;
+                        problemPayloadKind = ProblemPayloadKind.Collection;
                     }
                     else if (IsResultProblemSubtype(parameter.Type))
                     {
-                        errorPayloadKind = ErrorPayloadKind.SingleProblem;
+                        problemPayloadKind = ProblemPayloadKind.SingleProblem;
                     }
                 }
             }
@@ -184,7 +188,7 @@ public sealed class GenerateResultGenerator : IIncrementalGenerator
                 payloadType,
                 payloadName,
                 isValueType,
-                errorPayloadKind));
+                problemPayloadKind));
         }
 
         if (!sawCaseFactory)
@@ -404,9 +408,9 @@ public sealed class GenerateResultGenerator : IIncrementalGenerator
         sb.AppendLine($"{member}/// <summary>Gets the problems for an error state, or <see langword=\"null\"/> otherwise.</summary>");
         sb.AppendLine($"{member}public global::Olve.Results.ResultProblemCollection? Problems => {state} switch");
         sb.AppendLine($"{member}{{");
-        foreach (var c in cases.Where(c => c.Kind == CaseKind.Error && c.ErrorPayloadKind != ErrorPayloadKind.None))
+        foreach (var c in cases.Where(c => c.Kind == CaseKind.Error && c.ProblemPayloadKind != ProblemPayloadKind.None))
         {
-            var expr = c.ErrorPayloadKind == ErrorPayloadKind.Collection
+            var expr = c.ProblemPayloadKind == ProblemPayloadKind.Collection
                 ? c.FieldName
                 : $"new global::Olve.Results.ResultProblemCollection({c.FieldName}!)";
             sb.AppendLine($"{body}{stateEnum}.{c.Name} => {expr},");
@@ -505,7 +509,7 @@ public sealed class GenerateResultGenerator : IIncrementalGenerator
             sb.AppendLine($"{member}/// <summary>Converts this result to a <c>Result</c>: success when succeeded, problems when failed, and each grey state per its flag.</summary>");
             foreach (var g in greyCases)
             {
-                sb.AppendLine($"{member}/// <param name=\"allow{g.Name}\">When <see langword=\"true\"/> (default), the <c>{g.Name}</c> state maps to success; otherwise it maps to a problem.</param>");
+                sb.AppendLine($"{member}/// <param name=\"allow{g.Name}\">When <see langword=\"true\"/> (default), the <c>{g.Name}</c> state maps to success; otherwise it maps to {(g.ProblemPayloadKind == ProblemPayloadKind.None ? "a problem" : "its own problem payload")}.</param>");
             }
             sb.AppendLine($"{member}public global::Olve.Results.Result MapToResult(");
             for (var i = 0; i < greyCases.Count; i++)
@@ -524,7 +528,12 @@ public sealed class GenerateResultGenerator : IIncrementalGenerator
             sb.AppendLine();
             sb.AppendLine($"{body}if (Is{g.Name})");
             sb.AppendLine($"{body}{{");
-            sb.AppendLine($"{body}    return allow{g.Name} ? global::Olve.Results.Result.Success() : new global::Olve.Results.ResultProblem(\"{typeName} was {g.Name}.\");");
+            // A grey payload that is a problem is returned as is, so its concrete type (and any interface on
+            // it) survives the mapping. Only a grey case with no problem to carry gets a generic one.
+            var greyProblem = g.ProblemPayloadKind == ProblemPayloadKind.None
+                ? $"new global::Olve.Results.ResultProblem(\"{typeName} was {g.Name}.\")"
+                : g.FieldName + "!";
+            sb.AppendLine($"{body}    return allow{g.Name} ? global::Olve.Results.Result.Success() : {greyProblem};");
             sb.AppendLine($"{body}}}");
         }
         sb.AppendLine();
@@ -542,7 +551,7 @@ public sealed class GenerateResultGenerator : IIncrementalGenerator
         if (errorCases.Count == 1)
         {
             var e = errorCases[0];
-            if (e.ErrorPayloadKind == ErrorPayloadKind.Collection)
+            if (e.ProblemPayloadKind == ProblemPayloadKind.Collection)
             {
                 sb.AppendLine();
                 sb.AppendLine($"{member}/// <summary>Converts a problem collection into a <c>{e.Name}</c> result.</summary>");
@@ -550,7 +559,7 @@ public sealed class GenerateResultGenerator : IIncrementalGenerator
                 sb.AppendLine($"{member}/// <summary>Converts a single problem into a <c>{e.Name}</c> result.</summary>");
                 sb.AppendLine($"{member}public static implicit operator {typeName}(global::Olve.Results.ResultProblem problem) => {typeName}.{e.Name}(new global::Olve.Results.ResultProblemCollection(problem));");
             }
-            else if (e.ErrorPayloadKind == ErrorPayloadKind.SingleProblem)
+            else if (e.ProblemPayloadKind == ProblemPayloadKind.SingleProblem)
             {
                 sb.AppendLine();
                 sb.AppendLine($"{member}/// <summary>Converts a problem into a <c>{e.Name}</c> result.</summary>");
@@ -606,7 +615,7 @@ public sealed class GenerateResultGenerator : IIncrementalGenerator
         Grey,
     }
 
-    private enum ErrorPayloadKind
+    private enum ProblemPayloadKind
     {
         None,
         Collection,
@@ -620,7 +629,7 @@ public sealed class GenerateResultGenerator : IIncrementalGenerator
         string? payloadType,
         string? payloadName,
         bool isValueType,
-        ErrorPayloadKind errorPayloadKind)
+        ProblemPayloadKind problemPayloadKind)
     {
         public string Name { get; } = name;
         public CaseKind Kind { get; } = kind;
@@ -628,7 +637,7 @@ public sealed class GenerateResultGenerator : IIncrementalGenerator
         public string? PayloadType { get; } = payloadType;
         public string? PayloadName { get; } = payloadName;
         public bool IsValueType { get; } = isValueType;
-        public ErrorPayloadKind ErrorPayloadKind { get; } = errorPayloadKind;
+        public ProblemPayloadKind ProblemPayloadKind { get; } = problemPayloadKind;
 
         public bool HasPayload => PayloadType is not null;
         public string FieldName => "__payload_" + Name;
