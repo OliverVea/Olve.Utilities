@@ -28,7 +28,7 @@
   </PropertyGroup>
 
   <Target Name="_PackOperationHandlerGenerator">
-    <!-- RemoveProperties: the ambient net10.0 must not reach the netstandard2.0 build (NETSDK1005),
+    <!-- RemoveProperties: the ambient net11.0 must not reach the netstandard2.0 build (NETSDK1005),
          nor `dotnet pack`'s NoBuild=true (NETSDK1085). -->
     <MSBuild Projects="..\Olve.TypeSpec.Generators\Olve.TypeSpec.Generators.csproj"
              Targets="Build"

@@ -6,7 +6,7 @@ on:
       - main
 
 env:
-  DOTNET_VERSION: 10.0.403
+  DOTNET_VERSION: 11.0.101
 permissions:
   actions: read
   pages: write
