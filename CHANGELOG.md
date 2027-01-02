@@ -1,3 +1,26 @@
+## v1.0.0 (2027-01-02)
+
+### BREAKING CHANGE
+
+- migrating to 1.0.0: move the project to .NET 11, replace Pagination/Page<T> with OffsetPagination/Slice<T>, replace Result<T>.Failure with Result.Failure<T>, and check callers of a [GenerateResult] MapToResult that match the generic grey-state message; Olve.AiRpg and Olve.VisualRegression, still on .NET 10, stay on 0.69 until they move
+- [GenerateResult] MapToResult(allow{Case}: false) returns a grey case's ResultProblem or ResultProblemCollection payload, keeping its concrete type, instead of the generic "{Type} was {Case}." problem
+- the obsolete static Result<T>.Failure(...) is removed; use Result.Failure<T>(...) or return the problems, which convert implicitly
+- Pagination, Page<T>, the Paginate(Pagination) overloads, OffsetPagination.TryToPagination and Slice<T>.TryToPage are removed; use OffsetPagination and Slice<T> (new OffsetPagination(page * size, size) replaces new Pagination(page, size))
+- every NuGet package targets net11.0 only (analyzers and source generators stay netstandard2.0); projects on .NET 10 stay on the 0.70.x releases until they move to .NET 11
+
+### Feat
+
+- **results**: remove Result<T>.Failure
+- **paginations**: remove page-number pagination
+- target .NET 11 only
+
+### Fix
+
+- **results**: MapToResult keeps a grey case's own problem
+
+
+- release 1.0.0, leaving major version zero
+
 ## v0.70.0 (2026-12-30)
 
 ### Feat
