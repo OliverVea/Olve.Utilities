@@ -13,7 +13,7 @@ Properties:
 
 Static methods:
 - `Result<T> Success(T value)` — prefer `Result.Success(value)` or implicit conversion
-- `Result<T> Failure(...)` — `[Obsolete]`; use `Result.Failure<T>(...)`
+- No `Failure` here (removed in 1.0.0): use `Result.Failure<T>(...)` or return the problems
 
 Instance methods:
 - `bool TryPickProblems(out ResultProblemCollection? problems)` — true if failed
