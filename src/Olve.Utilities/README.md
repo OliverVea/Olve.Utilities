@@ -207,7 +207,7 @@ Slice<UserDto> dtos = page.Map(r => new UserDto(r.Name));
 // dtos.Items == [UserDto { Name = "bob" }], dtos.Offset == 1, dtos.Limit == 1, dtos.TotalCount == 3
 ```
 
-`Pagination` and `Page<T>` (page number and size) are obsolete: a page is a UI notion, computed by the client from an offset and a limit.
+There is no page-number pagination: a page is a UI notion, computed by the client from an offset and a limit.
 
 ---
 

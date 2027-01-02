@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
 
 namespace Olve.Utilities.Paginations;
@@ -45,25 +44,5 @@ public sealed record Slice<T>(
     {
         ArgumentNullException.ThrowIfNull(selector);
         return new Slice<TResult>([.. Items.Select(selector)], Offset, Limit, TotalCount);
-    }
-
-    /// <summary>
-    ///     Converts this slice to the equivalent <see cref="Page{T}" />. This is only possible when
-    ///     <see cref="Offset" /> is a multiple of <see cref="Limit" />
-    ///     (see <see cref="OffsetPagination.TryToPagination" />).
-    /// </summary>
-    /// <param name="page">The equivalent page, or <c>null</c> when no equivalent exists.</param>
-    /// <returns><c>true</c> if an equivalent page exists; otherwise <c>false</c>.</returns>
-    [Obsolete("Page numbers are a UI notion; address a list with OffsetPagination and answer with Slice<T>.")]
-    public bool TryToPage([NotNullWhen(true)] out Page<T>? page)
-    {
-        if (!new OffsetPagination(Offset, Limit).TryToPagination(out var pagination))
-        {
-            page = null;
-            return false;
-        }
-
-        page = new Page<T>(Items, pagination.Page, pagination.PageSize, TotalCount);
-        return true;
     }
 }

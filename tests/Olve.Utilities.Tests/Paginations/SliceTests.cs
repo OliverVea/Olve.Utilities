@@ -1,4 +1,3 @@
-#pragma warning disable CS0618 // Covers the obsolete page-number API until it is removed.
 using System.Text.Json;
 using Olve.Utilities.Paginations;
 using OneOf.Types;
@@ -42,32 +41,6 @@ public class SliceTests
         var slice = new Slice<int>([5, 6], Offset: 4, Limit: 2, TotalCount: 6);
 
         await Assert.That(slice.Next).IsNull();
-    }
-
-    [Test]
-    public async Task TryToPage_OffsetIsMultipleOfLimit_ReturnsEquivalentPage()
-    {
-        var slice = new Slice<int>([5, 6], Offset: 4, Limit: 2, TotalCount: 10);
-
-        var success = slice.TryToPage(out var page);
-
-        await Assert.That(success).IsTrue();
-        await Assert.That(page).IsNotNull();
-        await Assert.That(page!.PageNumber).IsEqualTo(2);
-        await Assert.That(page.PageSize).IsEqualTo(2);
-        await Assert.That(page.TotalCount).IsEqualTo(10);
-        await Assert.That(page.Items).IsEquivalentTo([5, 6]);
-    }
-
-    [Test]
-    public async Task TryToPage_OffsetIsNotMultipleOfLimit_ReturnsFalse()
-    {
-        var slice = new Slice<int>([4, 5], Offset: 3, Limit: 2, TotalCount: 10);
-
-        var success = slice.TryToPage(out var page);
-
-        await Assert.That(success).IsFalse();
-        await Assert.That(page).IsNull();
     }
 
     [Test]
