@@ -44,6 +44,21 @@ public readonly partial struct DualErrorResult
     [ErrorCase] public static partial DualErrorResult Right(ResultProblemCollection problems);
 }
 
+// A problem taxonomy tag, as a consumer might put on its own ResultProblem subtypes.
+public interface IValidationProblem;
+
+public sealed class CannotAffordProblem() : ResultProblem("cannot afford"), IValidationProblem;
+
+// Grey cases carrying problems: MapToResult must hand back those problems, not a generic one.
+[GenerateResult]
+public readonly partial struct PlacementResult
+{
+    [SuccessCase] public static partial PlacementResult Placed(int trackId);
+    [GreyCase] public static partial PlacementResult Rejected(CannotAffordProblem reason);
+    [GreyCase] public static partial PlacementResult Blocked(ResultProblemCollection reasons);
+    [ErrorCase] public static partial PlacementResult Error(ResultProblem problem);
+}
+
 public class GenerateResultTests
 {
     [Test]
@@ -299,5 +314,45 @@ public class GenerateResultTests
     {
         await Assert.That(SampleResult.Created().MapToResult().Succeeded).IsTrue();
         await Assert.That(SampleResult.Broke().MapToResult().Failed).IsTrue();
+    }
+
+    [Test]
+    public async Task MapToResult_GreyCaseWithoutProblem_MapsToProblemNamingTheState()
+    {
+        var mapped = SampleResult.Missing().MapToResult(allowMissing: false);
+
+        await Assert.That(mapped.Problems!.Single().Message).IsEqualTo("SampleResult was Missing.");
+    }
+
+    [Test]
+    public async Task MapToResult_GreyCaseCarryingProblem_KeepsThatProblemAndItsType()
+    {
+        var reason = new CannotAffordProblem();
+
+        var mapped = PlacementResult.Rejected(reason).MapToResult(allowRejected: false);
+
+        await Assert.That(mapped.Failed).IsTrue();
+        await Assert.That(mapped.Problems!.Single()).IsSameReferenceAs(reason);
+        await Assert.That(mapped.TryPickProblem<CannotAffordProblem>(out _)).IsTrue();
+        await Assert.That(mapped.Problems!.Single() is IValidationProblem).IsTrue();
+    }
+
+    [Test]
+    public async Task MapToResult_GreyCaseCarryingProblemCollection_KeepsEveryProblem()
+    {
+        var first = new ResultProblem("blocked by a building");
+        var second = new CannotAffordProblem();
+
+        var mapped = PlacementResult.Blocked(new ResultProblemCollection(first, second))
+            .MapToResult(allowBlocked: false);
+
+        await Assert.That(mapped.Problems!.ToList()).IsEquivalentTo([first, second]);
+    }
+
+    [Test]
+    public async Task MapToResult_GreyCaseCarryingProblem_IsStillSuccessWhenAllowed()
+    {
+        await Assert.That(PlacementResult.Rejected(new CannotAffordProblem()).MapToResult().Succeeded).IsTrue();
+        await Assert.That(PlacementResult.Rejected(new CannotAffordProblem()).Problems).IsNull();
     }
 }
