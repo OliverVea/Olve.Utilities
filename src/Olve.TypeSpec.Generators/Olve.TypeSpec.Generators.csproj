@@ -2,7 +2,7 @@
 
     <!--
         The Roslyn generator behind AddOperationHandlers. It targets netstandard2.0 to load inside the
-        compiler host, so it is a separate assembly from the net10.0 Olve.TypeSpec runtime; its DLL is
+        compiler host, so it is a separate assembly from the net11.0 Olve.TypeSpec runtime; its DLL is
         packed into the Olve.TypeSpec NuGet package (see Olve.TypeSpec.csproj).
     -->
     <PropertyGroup>

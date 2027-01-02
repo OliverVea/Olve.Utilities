@@ -6,6 +6,8 @@ A collection of small, focused .NET libraries for common tasks: result types, ty
 
 Full API documentation: [olivervea.github.io/Olve.Utilities](https://olivervea.github.io/Olve.Utilities/)
 
+The NuGet packages target .NET 11 (`net11.0`) from 1.0.0. The 0.70.x releases are the last for .NET 10: stay on them until your project moves to .NET 11.
+
 ---
 
 ## Packages
